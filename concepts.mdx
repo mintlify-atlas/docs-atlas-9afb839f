@@ -1,0 +1,323 @@
+---
+title: Core concepts
+description: Understand the fundamental building blocks of Vault — secrets engines, auth methods, policies, tokens, leases, sealing, and the path model.
+keywords: [vault, concepts, secrets engines, auth methods, policies, tokens, leases, unsealing, shamir]
+---
+
+Vault is built from a small set of composable primitives. Understanding these primitives makes it straightforward to reason about any Vault configuration.
+
+## Secrets engines
+
+Secrets engines are components that store, generate, or encrypt data. Each secrets engine is mounted at a path in Vault's namespace hierarchy, and all requests routed to that path are handled by the mounted engine.
+
+Vault ships with many built-in engines:
+
+| Engine | Path (default) | Purpose |
+|--------|----------------|---------|
+| KV v2 | `secret/` | Store arbitrary key/value secrets with versioning |
+| AWS | `aws/` | Generate dynamic AWS IAM credentials |
+| Database | `database/` | Generate dynamic database credentials |
+| PKI | `pki/` | Issue X.509 certificates |
+| Transit | `transit/` | Encrypt/decrypt data without storing it |
+| SSH | `ssh/` | Sign SSH keys or generate OTPs |
+
+### Mounting an engine
+
+You mount a secrets engine using `vault secrets enable`. You can mount the same engine type at multiple paths — for example, separate KV mounts for different teams.
+
+```bash
+# Mount a KV v2 engine at the path "team-a/"
+vault secrets enable -path=team-a kv-v2
+
+# List all mounted engines
+vault secrets list
+```
+
+Internally, the `Core` struct (`vault/core.go`) maintains a `mounts` table that maps paths to logical backends. The router dispatches requests to the correct backend based on the longest matching prefix.
+
+<Note>
+  Secrets engines are loaded from encrypted storage only after the barrier is unsealed. The mount table is stored at `core/mounts` inside the barrier.
+</Note>
+
+## Auth methods
+
+Auth methods are the mechanisms Vault clients use to authenticate. Once Vault validates the credentials, it issues a token. That token carries policies and a TTL, and subsequent requests use the token for authorization.
+
+Built-in auth methods include:
+
+- **Token** — The default method; always enabled at `auth/token/`.
+- **AppRole** — For machine-to-machine authentication using a role ID and secret ID.
+- **AWS** — Authenticate using AWS IAM or EC2 instance metadata.
+- **Kubernetes** — Authenticate using a Kubernetes service account JWT.
+- **GitHub** — Authenticate using a GitHub personal access token.
+- **LDAP** — Authenticate against an LDAP directory.
+- **OIDC** — Authenticate using an OpenID Connect provider.
+- **TLS Certificates** — Authenticate using client TLS certificates.
+
+### Enabling an auth method
+
+```bash
+# Enable AppRole auth at auth/approle/
+vault auth enable approle
+
+# List enabled auth methods
+vault auth list
+```
+
+Each auth method is mounted under `auth/<name>/`. Like secrets engines, auth methods are stored in a separate mount table (`core/auth` inside the barrier). The token backend is a singleton and cannot be disabled — it is always available at `auth/token/`.
+
+When a client authenticates, Vault calls `enableCredential` (`vault/auth.go`), which creates a `BarrierView` scoped to the auth method's UUID and initializes the credential backend. On success, a token is returned.
+
+## Policies
+
+Policies are HCL or JSON documents that define what operations a token is permitted to perform. Vault uses deny-by-default: if no policy grants access to a path, access is denied.
+
+### Policy syntax
+
+A policy is a set of path rules, each with a list of capabilities:
+
+```hcl
+# Allow reading any secret under secret/data/myapp/
+path "secret/data/myapp/*" {
+  capabilities = ["read", "list"]
+}
+
+# Allow creating and updating secrets under secret/data/team-a/
+path "secret/data/team-a/*" {
+  capabilities = ["create", "update", "read", "delete", "list"]
+}
+
+# Deny all access to a sensitive path, overriding any other policy
+path "secret/data/sensitive/*" {
+  capabilities = ["deny"]
+}
+```
+
+### Capabilities
+
+The following capabilities are defined in `vault/policy.go`:
+
+| Capability | Description |
+|------------|-------------|
+| `create` | Create new data at a path |
+| `read` | Read data at a path |
+| `update` | Update existing data at a path |
+| `delete` | Delete data at a path |
+| `list` | List keys at a path |
+| `patch` | Partially update existing data |
+| `sudo` | Access root-protected paths (e.g. `sys/seal`) |
+| `deny` | Deny access, overriding all other capabilities |
+| `subscribe` | Subscribe to event streams at a path |
+
+<Info>
+  `deny` always takes precedence. If any policy attached to a token grants `deny` on a path, access is blocked regardless of what other policies say.
+</Info>
+
+### Writing and attaching policies
+
+```bash
+# Write a policy from a file
+vault policy write myapp-policy myapp-policy.hcl
+
+# Attach the policy when creating a token
+vault token create -policy=myapp-policy
+
+# List all policies
+vault policy list
+
+# Read a specific policy
+vault policy read myapp-policy
+```
+
+Every Vault installation includes two built-in policies:
+- **`root`** — Full access to everything. Attached to root tokens only.
+- **`default`** — A minimal policy attached to all non-root tokens by default.
+
+## Tokens
+
+Tokens are the core unit of authentication and authorization in Vault. Every authenticated client receives a token. All API requests present that token via the `X-Vault-Token` HTTP header.
+
+### Token types
+
+<AccordionGroup>
+  <Accordion title="Service tokens">
+    The standard token type. Service tokens are persisted to storage, support renewal, and can create child tokens. They have an accessor that can be used to look up or revoke the token without exposing the token itself. Service tokens are prefixed with `hvs.` in Vault 1.10+.
+  </Accordion>
+
+  <Accordion title="Batch tokens">
+    Lightweight tokens encoded as an encrypted binary large object (BLOB). Batch tokens are not persisted to storage and cannot be renewed. They are ideal for high-throughput workloads where many short-lived tokens are created. Batch tokens are prefixed with `hvb.`.
+  </Accordion>
+
+  <Accordion title="Root tokens">
+    Tokens attached to the `root` policy. Root tokens have unrestricted access to all of Vault and do not expire. You should generate a root token only when necessary and revoke it immediately after use. The initial root token is created during `vault operator init`.
+  </Accordion>
+</AccordionGroup>
+
+### Token accessor
+
+Every service token has an **accessor** — a value that can be used to look up a token's properties or revoke it without knowing the token itself. This is useful for audit purposes and for revoking tokens when the token value is not available.
+
+```bash
+# Look up token metadata using its accessor
+vault token lookup -accessor <accessor>
+
+# Revoke a token by its accessor
+vault token revoke -accessor <accessor>
+```
+
+### Token hierarchy
+
+When a token creates a child token, the child is attached to the parent. If the parent token is revoked, all child tokens and their associated leases are revoked automatically. This tree structure ensures that revoking a parent cleans up all of its descendants.
+
+## Leases
+
+Vault associates a **lease** with every dynamic secret and every token (except root tokens). A lease has a TTL; when the TTL reaches zero, Vault automatically revokes the associated secret or token.
+
+The `ExpirationManager` (`vault/expiration.go`) is responsible for tracking all leases, firing renewals, and triggering revocations. Constants defined in that file reflect the defaults:
+
+| Constant | Default value |
+|----------|---------------|
+| `maxLeaseTTL` | 32 days |
+| `defaultLeaseTTL` | 32 days |
+| `maxRevokeAttempts` | 6 |
+| `revokeRetryBase` | 10 seconds |
+
+### Renewing a lease
+
+Clients can renew a lease before it expires using the `sys/leases/renew` endpoint or the CLI:
+
+```bash
+vault lease renew <lease_id>
+```
+
+The renewal increments the TTL up to the maximum allowed by the secrets engine configuration. Renewals cannot extend a lease beyond its maximum TTL.
+
+### Revoking a lease
+
+Revoke a single lease:
+
+```bash
+vault lease revoke <lease_id>
+```
+
+Revoke all leases under a path prefix:
+
+```bash
+vault lease revoke -prefix aws/creds/
+```
+
+<Warning>
+  Revoking a prefix is immediate and irreversible. All dynamic credentials under that path (for example, all AWS IAM users created by that engine mount) will be deleted.
+</Warning>
+
+### Lease events
+
+The expiration manager emits events for every lease lifecycle transition. The event types, defined in `vault/expiration.go`, are:
+
+- `lease/issued` — A new lease was created.
+- `lease/renewed` — A lease was successfully renewed.
+- `lease/renew_failed` — A renewal attempt failed.
+- `lease/expired` — A lease expired and automatic revocation was triggered.
+- `lease/revoked` — A lease was successfully revoked.
+- `lease/revoke_failed` — A revocation attempt failed.
+
+## Sealing and unsealing
+
+### The security barrier
+
+The barrier is the AES-GCM encrypted layer that wraps Vault's physical storage backend. All data written to storage passes through the barrier. Vault constructs the barrier using `NewAESGCMBarrier` (`vault/core.go:1289`).
+
+When Vault starts, it is **sealed**: it cannot decrypt the storage or serve requests. Unsealing provides the encryption key to the barrier.
+
+### Shamir secret sharing
+
+By default, Vault uses Shamir secret sharing to protect the master key:
+
+1. During `vault operator init`, Vault generates a master key and splits it into `N` key shares using the `github.com/hashicorp/vault/shamir` package.
+2. A threshold `T` of those shares must be provided to reconstruct the master key.
+3. The master key decrypts the keyring, which in turn decrypts all barrier data.
+
+```bash
+# Initialize Vault with 5 key shares, threshold of 3
+vault operator init -key-shares=5 -key-threshold=3
+
+# Provide unseal keys one at a time
+vault operator unseal <key-1>
+vault operator unseal <key-2>
+vault operator unseal <key-3>
+```
+
+<Tip>
+  For automated deployments, consider auto-unseal using a cloud KMS (AWS KMS, Google Cloud KMS, Azure Key Vault). This removes the need to manually provide unseal keys on every restart.
+</Tip>
+
+### Sealing Vault
+
+You can seal Vault at any time:
+
+```bash
+vault operator seal
+```
+
+Sealing clears all in-memory secrets and marks the barrier as sealed. Vault will not serve any requests until it is unsealed again.
+
+## Paths and the namespace hierarchy
+
+Every interaction with Vault targets a **path**. The path determines which backend handles the request.
+
+```
+sys/              → System backend (configuration, sealing, audit, etc.)
+auth/<name>/      → Auth methods
+<engine>/         → Secrets engines (e.g. secret/, aws/, pki/)
+cubbyhole/        → Per-token private storage (not shared across tokens)
+identity/         → Identity store (entities, groups, aliases)
+```
+
+The router in `vault/core.go` maintains the mount table and dispatches each request to the longest-matching prefix. When you enable a secrets engine at `team-a/`, all requests to `team-a/*` go to that engine.
+
+### Wildcard and glob paths in policies
+
+Policies support two forms of path matching:
+
+```hcl
+# Prefix match — matches secret/data/myapp/ and any path below it
+path "secret/data/myapp/*" {
+  capabilities = ["read"]
+}
+
+# Exact match
+path "secret/data/myapp/config" {
+  capabilities = ["read", "update"]
+}
+
+# Segment wildcard — matches exactly one path segment
+path "secret/data/+/config" {
+  capabilities = ["read"]
+}
+```
+
+### Namespaces
+
+Vault Enterprise supports **namespaces** — isolated tenants within a single Vault cluster. Each namespace has its own secrets engines, auth methods, policies, and tokens. Namespaces are hierarchical: a parent namespace can administer child namespaces.
+
+Set the target namespace for a request using the `VAULT_NAMESPACE` environment variable or the `X-Vault-Namespace` HTTP header.
+
+```bash
+export VAULT_NAMESPACE=team-a
+vault secrets list
+```
+
+<Note>
+  Namespaces are an Enterprise feature and are not available in the open-source version of Vault.
+</Note>
+
+## Further reading
+
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="house" href="/introduction">
+    What Vault is and the problems it solves.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get Vault running and store your first secret.
+  </Card>
+</CardGroup>

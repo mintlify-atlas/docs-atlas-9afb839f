@@ -1,0 +1,158 @@
+---
+title: 'vault operator init'
+description: 'Initialize a Vault server. Generates unseal keys and the initial root token. Run this once per cluster.'
+keywords: ['vault', 'operator', 'init', 'initialize', 'unseal keys', 'root token']
+---
+
+## Usage
+
+```bash
+vault operator init [options]
+```
+
+## Description
+
+Initializes a Vault server. Initialization prepares Vault's storage backend to receive data. In HA mode, all nodes in a cluster share one storage backend, so you only need to initialize once.
+
+During initialization, Vault generates a root key and applies Shamir's secret sharing to split it into a configurable number of key shares (unseal keys). A configurable threshold of those key shares must be combined to reconstruct the root key and unseal Vault.
+
+<Warning>
+  Save the unseal keys and the initial root token securely. If you lose more keys than `key-shares - key-threshold`, you cannot unseal Vault and all data will be permanently inaccessible.
+</Warning>
+
+<Note>
+  You cannot run this command against an already-initialized Vault cluster. Use `-status` to check initialization state without modifying anything.
+</Note>
+
+## Flags
+
+### Common options
+
+<ParamField name="-status" type="boolean" default="false">
+  Print the current initialization status and exit.
+
+  Exit codes:
+  - `0` — already initialized
+  - `1` — error
+  - `2` — not initialized
+</ParamField>
+
+<ParamField name="-key-shares" type="integer">
+  Number of key shares to split the root key into. Alias: `-n`. Default: `5`.
+</ParamField>
+
+<ParamField name="-key-threshold" type="integer">
+  Number of key shares required to reconstruct the root key. Must be less than or equal to `-key-shares`. Alias: `-t`. Default: `3`.
+</ParamField>
+
+<ParamField name="-pgp-keys" type="string">
+  Comma-separated list of paths to PGP public key files, or Keybase usernames in the format `keybase:<username>`. Unseal keys are encrypted and base64-encoded in the order specified. The number of entries must match `-key-shares`.
+</ParamField>
+
+<ParamField name="-root-token-pgp-key" type="string">
+  Path to a PGP public key file, or a Keybase username (`keybase:<username>`). The initial root token is encrypted with this key.
+</ParamField>
+
+### Auto unseal options
+
+These flags apply when using an auto-unseal seal type (e.g. AWS KMS, Azure Key Vault).
+
+<ParamField name="-recovery-shares" type="integer">
+  Number of key shares to split the recovery key into. Default: `5`.
+</ParamField>
+
+<ParamField name="-recovery-threshold" type="integer">
+  Number of key shares required to reconstruct the recovery key. Default: `3`.
+</ParamField>
+
+<ParamField name="-recovery-pgp-keys" type="string">
+  Behaves like `-pgp-keys`, but for the recovery key shares.
+</ParamField>
+
+### Consul options
+
+<ParamField name="-consul-auto" type="boolean" default="false">
+  Perform automatic service discovery using Consul in HA mode. When enabled, Vault nodes registered under `-consul-service` are queried. If exactly one uninitialized node is found, it is initialized automatically. Requires Consul environment variables (`CONSUL_HTTP_ADDR`, etc.).
+</ParamField>
+
+<ParamField name="-consul-service" type="string" default="vault">
+  Name of the Consul service under which Vault servers are registered.
+</ParamField>
+
+## Examples
+
+<Steps>
+  <Step title="Initialize with default settings">
+    ```bash
+    vault operator init
+    # Unseal Key 1: abc123...
+    # Unseal Key 2: def456...
+    # Unseal Key 3: ghi789...
+    # Unseal Key 4: jkl012...
+    # Unseal Key 5: mno345...
+    #
+    # Initial Root Token: hvs.CAESIO...
+    #
+    # Vault initialized with 5 key shares and a key threshold of 3. Please
+    # securely distribute the key shares printed above. When the Vault is
+    # re-sealed, restarted, or stopped, you must supply at least 3 of these
+    # keys to unseal it before it can start servicing requests.
+    #
+    # Vault does not store the generated root key. Without at least 3 keys to
+    # reconstruct the root key, Vault will remain permanently sealed!
+    ```
+  </Step>
+  <Step title="Initialize with custom shares and threshold">
+    ```bash
+    vault operator init -key-shares=3 -key-threshold=2
+    ```
+  </Step>
+  <Step title="Initialize with PGP-encrypted unseal keys">
+    ```bash
+    vault operator init \
+      -key-shares=3 \
+      -key-threshold=2 \
+      -pgp-keys="keybase:alice,keybase:bob,keybase:charlie"
+    ```
+  </Step>
+  <Step title="Encrypt the root token">
+    ```bash
+    vault operator init -root-token-pgp-key="keybase:alice"
+    ```
+  </Step>
+  <Step title="Check initialization status">
+    ```bash
+    vault operator init -status
+    # Vault is initialized
+
+    echo $?
+    # 0
+    ```
+  </Step>
+  <Step title="Initialize as JSON output">
+    ```bash
+    vault operator init -format=json > /tmp/vault-init.json
+    ```
+
+    <Warning>
+      Treat `/tmp/vault-init.json` as a highly sensitive file. Delete it after distributing the keys.
+    </Warning>
+  </Step>
+</Steps>
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault operator unseal" href="/cli/operator-unseal" icon="lock-open">
+    Unseal Vault after initialization or restart
+  </Card>
+  <Card title="vault operator seal" href="/cli/operator-seal" icon="lock">
+    Seal the Vault server
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check seal and initialization status
+  </Card>
+  <Card title="vault operator" href="/cli/operator" icon="wrench">
+    Operator command overview
+  </Card>
+</CardGroup>

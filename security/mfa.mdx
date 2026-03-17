@@ -1,0 +1,238 @@
+---
+title: 'Multi-factor authentication'
+description: 'Enforce multi-factor authentication at login time in HashiCorp Vault using TOTP, Okta, Duo, or PingID.'
+keywords: ['vault', 'mfa', 'totp', 'okta', 'duo', 'pingid', 'multi-factor', 'authentication', 'login enforcement']
+---
+
+Vault's login MFA feature requires users to satisfy an MFA challenge after their primary authentication succeeds but before Vault issues a token. The MFA check is enforced by an **MFA enforcement configuration** that you attach to specific auth method mounts, roles, or accessor groups.
+
+<Info>
+  Login MFA is available in both the Community Edition and Vault Enterprise. Some MFA methods (Duo, Okta, PingID) require network connectivity to an external provider. TOTP is self-contained.
+</Info>
+
+## Supported MFA methods
+
+Vault supports four MFA method types (from `vault/login_mfa.go`):
+
+| Method | Type string | Description |
+|---|---|---|
+| TOTP | `totp` | Time-based one-time passwords (RFC 6238). Vault generates and stores the TOTP secret. Works offline. |
+| Okta | `okta` | Push notifications or TOTP via the Okta Verify app. Requires Okta tenant. |
+| Duo | `duo` | Push, passcode, or phone call via Duo Security. Requires Duo account. |
+| PingID | `pingid` | Push or TOTP via PingID. Requires PingIdentity account. |
+
+## Login MFA flow
+
+<Steps>
+  <Step title="Primary authentication">
+    The user authenticates with their primary credentials (username/password, AppRole, certificate, etc.).
+
+    If an MFA enforcement matches the request, Vault does not return a token immediately. Instead it returns an `mfa_requirement` containing:
+    - `mfa_request_id` — an ID you use to complete the challenge
+    - `mfa_constraints` — the MFA methods you must satisfy
+  </Step>
+
+  <Step title="Satisfy the MFA challenge">
+    The user submits their MFA credentials to `sys/mfa/validate`:
+
+    ```bash
+    vault write sys/mfa/validate \
+      mfa_request_id=<mfa_request_id> \
+      mfa_payload='{ "<method-id>": ["<passcode>"] }'
+    ```
+
+    For push-based methods (Okta, Duo, PingID), pass an empty array:
+
+    ```bash
+    vault write sys/mfa/validate \
+      mfa_request_id=<mfa_request_id> \
+      mfa_payload='{ "<method-id>": [] }'
+    ```
+  </Step>
+
+  <Step title="Token issued">
+    Upon successful MFA validation, Vault issues the client token. The token is returned in the same response structure as a normal login response.
+  </Step>
+</Steps>
+
+## Configure an MFA method
+
+### TOTP
+
+Enable a TOTP MFA method via the Identity store:
+
+```bash
+vault write identity/mfa/method/totp \
+  method_name="my-totp" \
+  issuer="Vault" \
+  period=30 \
+  key_size=20 \
+  qr_size=200 \
+  algorithm="SHA1"
+```
+
+Vault returns a `method_id`. Record it — you use it when creating an enforcement configuration and when generating TOTP secrets for users.
+
+Generate a TOTP secret for an entity:
+
+```bash
+vault write identity/mfa/method/totp/admin-generate \
+  method_id=<method-id> \
+  entity_id=<entity-id>
+```
+
+The response includes a QR code URL and the raw TOTP secret for the user to enroll in their authenticator app.
+
+### Okta
+
+```bash
+vault write identity/mfa/method/okta \
+  method_name="my-okta" \
+  mount_accessor=<auth-mount-accessor> \
+  org_name="mycompany" \
+  api_token="$OKTA_API_TOKEN"
+```
+
+### Duo
+
+```bash
+vault write identity/mfa/method/duo \
+  method_name="my-duo" \
+  mount_accessor=<auth-mount-accessor> \
+  integration_key="$DUO_IKEY" \
+  secret_key="$DUO_SKEY" \
+  api_hostname="api-xxxxxxxx.duosecurity.com"
+```
+
+### PingID
+
+```bash
+vault write identity/mfa/method/pingid \
+  method_name="my-pingid" \
+  mount_accessor=<auth-mount-accessor> \
+  settings_file_base64="$PINGID_SETTINGS_BASE64"
+```
+
+## Create an MFA enforcement configuration
+
+An enforcement configuration ties one or more MFA methods to authentication targets. It defines _when_ MFA is required.
+
+```bash
+vault write identity/mfa/login-enforcement/my-enforcement \
+  name="my-enforcement" \
+  mfa_method_ids="<method-id>" \
+  auth_method_accessors="<auth-mount-accessor>"
+```
+
+You can target by multiple selectors:
+
+| Selector | Description |
+|---|---|
+| `auth_method_accessors` | Require MFA for all logins through specific auth mounts. |
+| `auth_method_types` | Require MFA for all logins through a specific auth method type (e.g., `userpass`). |
+| `identity_group_ids` | Require MFA only for members of specific identity groups. |
+| `identity_entity_ids` | Require MFA only for specific identity entities. |
+
+List enforcement configurations:
+
+```bash
+vault list identity/mfa/login-enforcement
+```
+
+Read an enforcement configuration:
+
+```bash
+vault read identity/mfa/login-enforcement/my-enforcement
+```
+
+Delete an enforcement configuration:
+
+```bash
+vault delete identity/mfa/login-enforcement/my-enforcement
+```
+
+## Complete example: TOTP for userpass
+
+<Steps>
+  <Step title="Enable userpass auth">
+    ```bash
+    vault auth enable userpass
+    vault write auth/userpass/users/alice password=secret policies=default
+    ```
+  </Step>
+
+  <Step title="Get the auth mount accessor">
+    ```bash
+    vault auth list -format=json | jq -r '."userpass/".accessor'
+    ```
+  </Step>
+
+  <Step title="Create the TOTP method">
+    ```bash
+    vault write identity/mfa/method/totp \
+      method_name="totp-userpass" \
+      issuer="Vault" \
+      period=30 \
+      algorithm=SHA1
+    ```
+
+    Save the returned `method_id`.
+  </Step>
+
+  <Step title="Create the enforcement">
+    ```bash
+    vault write identity/mfa/login-enforcement/userpass-mfa \
+      name="userpass-mfa" \
+      mfa_method_ids="<method-id>" \
+      auth_method_accessors="<accessor>"
+    ```
+  </Step>
+
+  <Step title="Enroll a user">
+    Find Alice's entity ID, then generate a TOTP secret:
+
+    ```bash
+    vault write identity/mfa/method/totp/admin-generate \
+      method_id=<method-id> \
+      entity_id=<alice-entity-id>
+    ```
+
+    Provide the QR code or base32 secret to Alice to add to her authenticator app.
+  </Step>
+
+  <Step title="Log in with MFA">
+    Alice logs in:
+
+    ```bash
+    vault login -method=userpass username=alice password=secret
+    ```
+
+    Vault returns `mfa_requirement`. Alice then completes the challenge:
+
+    ```bash
+    vault write sys/mfa/validate \
+      mfa_request_id=<mfa_request_id> \
+      mfa_payload="{\"<method-id>\": [\"<totp-code>\"]}"
+    ```
+  </Step>
+</Steps>
+
+## Manage MFA methods
+
+```bash
+# List all MFA methods
+vault list identity/mfa/method
+
+# List methods by type
+vault list identity/mfa/method/totp
+
+# Read a method
+vault read identity/mfa/method/totp/<method-id>
+
+# Delete a method
+vault delete identity/mfa/method/totp/<method-id>
+```
+
+<Warning>
+  Deleting an MFA method removes the enforcement check for any enforcement configuration that references it. Verify that no active enforcement relies on a method before deleting it.
+</Warning>

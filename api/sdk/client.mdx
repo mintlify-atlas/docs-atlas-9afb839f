@@ -1,0 +1,160 @@
+---
+title: 'Go client setup'
+description: 'How to set up and configure the HashiCorp Vault Go SDK client, including authentication, TLS, namespaces, and retries.'
+keywords: ['vault', 'go', 'sdk', 'client', 'NewClient', 'Config']
+---
+
+The Vault Go SDK (`github.com/hashicorp/vault/api`) provides a type-safe interface for all Vault API operations. Import it with:
+
+```go
+import vault "github.com/hashicorp/vault/api"
+```
+
+## Creating a client
+
+`NewClient` creates a new Vault client. Pass `nil` to use `DefaultConfig()`, which reads configuration from environment variables.
+
+```go
+// Use default config (reads VAULT_ADDR, VAULT_TOKEN, etc.)
+client, err := vault.NewClient(nil)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+`NewClient` is defined in `api/client.go:611`. It reads the `VAULT_TOKEN` environment variable automatically.
+
+## Config struct
+
+Build a `Config` to override defaults programmatically:
+
+```go
+config := vault.DefaultConfig() // starts with sensible defaults
+config.Address = "https://vault.example.com:8200"
+config.Timeout = 30 * time.Second
+config.MaxRetries = 3
+
+client, err := vault.NewClient(config)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+Key `Config` fields (defined in `api/client.go:103`):
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Address` | `string` | `https://127.0.0.1:8200` | Vault server address. Overridden by `VAULT_ADDR`. |
+| `Timeout` | `time.Duration` | `60s` | Request timeout. |
+| `MaxRetries` | `int` | `2` | Number of retries on 5xx errors. |
+| `MinRetryWait` | `time.Duration` | `1000ms` | Minimum wait between retries. |
+| `MaxRetryWait` | `time.Duration` | `1500ms` | Maximum wait between retries. |
+| `ReadYourWrites` | `bool` | `false` | Propagate replication state headers for read-after-write consistency (Enterprise). |
+
+## Setting a token
+
+```go
+client.SetToken("hvs.XXXXXXXXXXXXXXXX")
+```
+
+Retrieve the current token:
+
+```go
+token := client.Token()
+```
+
+Clear the token:
+
+```go
+client.ClearToken()
+```
+
+If the `VAULT_TOKEN` environment variable is set, `NewClient` sets the token automatically. `SetToken` is defined in `api/client.go:1055`.
+
+## TLS configuration
+
+Configure TLS using `config.ConfigureTLS`:
+
+```go
+config := vault.DefaultConfig()
+err := config.ConfigureTLS(&vault.TLSConfig{
+    CACert:     "/path/to/ca.pem",      // overridden by VAULT_CACERT
+    ClientCert: "/path/to/client.pem",  // overridden by VAULT_CLIENT_CERT
+    ClientKey:  "/path/to/client.key",  // overridden by VAULT_CLIENT_KEY
+    Insecure:   false,                   // overridden by VAULT_SKIP_VERIFY
+})
+```
+
+Alternatively set the environment variables `VAULT_CACERT`, `VAULT_CLIENT_CERT`, `VAULT_CLIENT_KEY`, and `VAULT_SKIP_VERIFY`.
+
+## Namespaces (Enterprise)
+
+Set the namespace on the client to route all requests to a specific namespace:
+
+```go
+client.SetNamespace("team-a")
+```
+
+Create a scoped client for a single namespace without modifying the original:
+
+```go
+nsClient := client.WithNamespace("team-a")
+// nsClient sends X-Vault-Namespace: team-a on every request
+// the original client is unaffected
+```
+
+Set `VAULT_NAMESPACE` in the environment as an alternative.
+
+## Rate limiting
+
+Attach a client-side rate limiter:
+
+```go
+client.SetLimiter(10.0, 20) // 10 requests/second, burst of 20
+```
+
+Or set `VAULT_RATE_LIMIT` in the format `rate` or `rate:burst`:
+
+```bash
+export VAULT_RATE_LIMIT="10:20"
+```
+
+## Accessor methods
+
+Access subsystems through the client:
+
+```go
+client.Logical()  // logical backend operations (read, write, delete, list)
+client.Sys()      // sys backend operations
+client.Auth()     // authentication helpers
+client.KVv1(mountPath)  // KV v1 operations at the given mount
+client.KVv2(mountPath)  // KV v2 operations at the given mount
+```
+
+## Cloning a client
+
+Create a copy of the client sharing the same underlying HTTP connection pool:
+
+```go
+clone, err := client.Clone()
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+Use `SetCloneHeaders(true)` to copy custom headers to the clone. Use `SetCloneToken(true)` to copy the token.
+
+## Response wrapping
+
+Set a wrapping TTL for all requests using a lookup function:
+
+```go
+client.SetWrappingLookupFunc(func(operation, path string) string {
+    if path == "secret/data/sensitive" {
+        return "5m"
+    }
+    return ""
+})
+```
+
+Or use the `X-Vault-Wrap-TTL` header on individual requests. See [API authentication](/api/authentication) for details.

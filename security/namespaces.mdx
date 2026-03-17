@@ -1,0 +1,140 @@
+---
+title: 'Namespaces'
+description: 'Namespaces provide multi-tenancy in HashiCorp Vault Enterprise by isolating auth methods, secrets engines, and policies within separate administrative boundaries.'
+keywords: ['vault', 'namespaces', 'multi-tenancy', 'enterprise', 'isolation']
+---
+
+<Warning>
+  Namespaces are a HashiCorp Vault **Enterprise** feature. They are not available in the open-source Community Edition.
+</Warning>
+
+Namespaces give you isolated administrative domains within a single Vault cluster. Each namespace has its own:
+
+- Auth methods
+- Secrets engines
+- Policies
+- Tokens (tokens from one namespace cannot access another without explicit permission)
+- Identity entities and groups
+
+This lets a platform team run a single Vault cluster while giving product teams, business units, or tenants their own isolated environments.
+
+## Create a namespace
+
+```bash
+vault namespace create dev
+```
+
+This creates the namespace at the path `dev/`. The response includes the namespace ID and creation time.
+
+## List namespaces
+
+```bash
+vault namespace list
+```
+
+This lists all namespaces visible from the current namespace context.
+
+## Use a namespace
+
+You can target a namespace in two ways:
+
+<Tabs>
+  <Tab title="Environment variable">
+    Set `VAULT_NAMESPACE` to the namespace path before running commands:
+
+    ```bash
+    export VAULT_NAMESPACE=dev
+    vault secrets enable kv
+    ```
+
+    All subsequent `vault` commands run within the `dev` namespace until you unset the variable.
+  </Tab>
+  <Tab title="CLI flag">
+    Pass `-namespace` on each command:
+
+    ```bash
+    vault secrets enable -namespace=dev kv
+    ```
+  </Tab>
+  <Tab title="API header">
+    Send the `X-Vault-Namespace` header on each API request:
+
+    ```bash
+    curl \
+      --header "X-Vault-Namespace: dev" \
+      --header "X-Vault-Token: $VAULT_TOKEN" \
+      https://vault.example.com/v1/sys/mounts
+    ```
+  </Tab>
+</Tabs>
+
+## Nested namespaces
+
+Namespaces can be nested to any depth. Create a child namespace while operating in the parent:
+
+```bash
+export VAULT_NAMESPACE=dev
+vault namespace create team-a
+```
+
+This creates the namespace at `dev/team-a/`. From the root namespace it is fully qualified as `dev/team-a`.
+
+List namespaces at a specific path:
+
+```bash
+vault namespace list dev
+```
+
+Delete a namespace (and all its contents):
+
+```bash
+vault namespace delete dev/team-a
+```
+
+<Warning>
+  Deleting a namespace is irreversible. All auth methods, secrets engines, policies, and secrets within the namespace are permanently removed.
+</Warning>
+
+## Namespace-specific policies
+
+Policies are scoped to the namespace in which they are created. A policy named `admin` in the `dev` namespace is a different policy from `admin` in the root namespace.
+
+Create a policy inside a namespace:
+
+```bash
+export VAULT_NAMESPACE=dev
+vault policy write dev-admin - <<EOF
+path "secret/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}
+EOF
+```
+
+To grant a root-namespace token access to a child namespace, write a policy in the root namespace that targets the namespace path:
+
+```hcl
+# Root namespace policy that grants access to the dev namespace
+path "dev/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}
+```
+
+## Token and namespace scoping
+
+A token is always scoped to the namespace it was created in. It can only access that namespace and its children, never a parent or sibling namespace. When a token from a parent namespace is used in a child namespace, Vault applies path prefixing automatically.
+
+<Note>
+  When you log in through an auth method mounted in a specific namespace, the resulting token belongs to that namespace. Keep this in mind when deciding where to mount auth methods.
+</Note>
+
+## Look up the current namespace
+
+```bash
+vault namespace lookup
+```
+
+To look up a specific namespace by path:
+
+```bash
+vault namespace lookup dev
+```

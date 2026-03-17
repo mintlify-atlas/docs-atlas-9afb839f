@@ -1,0 +1,142 @@
+---
+title: 'High availability setup'
+description: 'Configure and operate Vault in high-availability mode with active/standby nodes, request forwarding, and load balancer health checks.'
+keywords: ['high availability', 'HA', 'active', 'standby', 'step-down', 'load balancer', 'request forwarding']
+---
+
+# High availability setup
+
+Vault supports high availability (HA) so that a failure of one server does not result in downtime. In HA mode, one node is **active** and handles all requests, while one or more **standby** nodes replicate state and are ready to take over.
+
+## Active/standby architecture
+
+In an HA cluster:
+
+- Exactly one node holds the **HA lock** and is the **active node**. It serves all read and write requests.
+- All other nodes are **standbys**. They are unsealed and monitor the active node.
+- If the active node loses the HA lock (crash, network partition, or `vault operator step-down`), a standby acquires the lock and becomes active within seconds.
+
+Standby nodes check for a new leader every 2.5 seconds (`leaderCheckInterval`). If a node fails to acquire the lock, it retries every 10 seconds (`lockRetryInterval`).
+
+<Note>
+Vault Enterprise adds **performance standby nodes**, which can serve read requests without forwarding to the active node, improving read throughput.
+</Note>
+
+## Shared storage requirement
+
+For traditional HA (non-Raft backends such as Consul), all nodes must share the same storage backend. This is how standby nodes access the same data as the active node and how the HA lock is coordinated.
+
+```hcl
+# Example: Consul storage backend with HA
+storage "consul" {
+  address = "127.0.0.1:8500"
+  path    = "vault/"
+}
+```
+
+For Raft integrated storage, no external shared storage is required — Raft replication takes care of consistency. See [Raft integrated storage](/operations/raft).
+
+## Request forwarding and redirection
+
+When a client sends a write request to a standby node, Vault can respond in two ways:
+
+1. **Redirect** — Return an HTTP `307 Temporary Redirect` to the active node's `api_addr`. The client must follow the redirect.
+2. **Forward** — The standby proxies the request to the active node over the cluster TLS connection and returns the response. This is the default behavior.
+
+For forwarding to work, every node must have `api_addr` and `cluster_addr` set correctly:
+
+```hcl
+api_addr     = "https://vault-node-1.example.com:8200"
+cluster_addr = "https://vault-node-1.example.com:8201"
+```
+
+The cluster listener on port `8201` (or whatever `cluster_addr` specifies) carries the mTLS-secured forwarding traffic. Vault generates cluster certificates automatically.
+
+## Health check endpoints for load balancers
+
+Configure your load balancer to route all traffic to the active node using the `GET /v1/sys/health` endpoint:
+
+| Status | HTTP response code | Meaning |
+|--------|--------------------|---------|
+| Active, initialized, unsealed | `200` | Node is active and healthy. |
+| Standby | `429` | Node is a standby. |
+| Sealed | `503` | Node is sealed. |
+| Uninitialized | `501` | Vault has not been initialized. |
+| DR replication secondary | `472` | Node is a DR secondary (Enterprise). |
+
+**Recommended load balancer health check:**
+
+```
+GET /v1/sys/health
+Expect: 200
+```
+
+This routes traffic only to the active node. Standby and sealed nodes return non-`200` codes and are taken out of rotation.
+
+You can customize the response codes via query parameters:
+
+```
+GET /v1/sys/health?standbyok=true
+```
+
+With `standbyok=true`, standby nodes also return `200`, which is useful if you want to route read traffic to standbys.
+
+### Example: HAProxy configuration
+
+```
+backend vault
+  option httpchk GET /v1/sys/health
+  http-check expect status 200
+  server vault-1 vault-node-1:8200 check
+  server vault-2 vault-node-2:8200 check
+  server vault-3 vault-node-3:8200 check
+```
+
+### Example: nginx upstream health check
+
+```nginx
+upstream vault {
+  server vault-node-1:8200;
+  server vault-node-2:8200;
+  server vault-node-3:8200;
+}
+```
+
+With nginx Plus, use `health_check uri=/v1/sys/health match=active;` and a `match` block that requires status `200`.
+
+## Planned leadership change: `vault operator step-down`
+
+Use `vault operator step-down` to gracefully transfer leadership to a standby. This is useful for rolling restarts or maintenance.
+
+```bash
+vault operator step-down
+```
+
+The active node releases the HA lock and enters standby mode. A standby node acquires the lock and becomes active. After a step-down, the previous active node briefly sleeps before attempting to reacquire the lock, giving other nodes a chance to become active.
+
+<Tip>
+When performing a rolling restart of a Vault cluster, step down the active node last. This ensures a standby is always available to take over before you restart the current active.
+</Tip>
+
+## Cluster member management
+
+To inspect the current HA status, including which node is active and the addresses of all members:
+
+```bash
+vault operator members
+```
+
+To view the leader:
+
+```bash
+vault status
+# Look for: HA Mode, HA Cluster, Active Since
+```
+
+Each node advertises its `APIAddress`, `ClusterAddress`, hostname, and Vault version. Standby nodes report their last heartbeat echo time (`LastEcho`), which you can use to detect stale or unhealthy peers.
+
+## Performance standby nodes (Enterprise)
+
+Vault Enterprise supports performance standby nodes, which serve read-only requests locally without forwarding them to the active node. This increases read throughput for large clusters.
+
+Performance standbys are automatically configured when you have sufficient Enterprise licensing. They appear in `vault operator members` output with `Performance Standby: true`.

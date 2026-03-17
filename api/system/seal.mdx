@@ -1,0 +1,186 @@
+---
+title: '/sys/seal and /sys/unseal'
+description: 'API reference for /sys/seal, /sys/unseal, and /sys/seal-status endpoints to manage Vault seal state.'
+keywords: ['vault', 'seal', 'unseal', 'seal-status', 'sys/seal']
+---
+
+These endpoints control Vault's seal state. A sealed Vault cannot process requests. You must unseal it with a sufficient number of key shares before it can serve traffic.
+
+## Check seal status
+
+Returns the current seal status. This endpoint does not require authentication.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/seal-status`
+
+<CodeGroup>
+```bash curl
+curl http://127.0.0.1:8200/v1/sys/seal-status
+```
+
+```go Go SDK
+status, err := client.Sys().SealStatus()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Sealed: %v, Progress: %d/%d\n", status.Sealed, status.Progress, status.T)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "type": "shamir",
+  "initialized": true,
+  "sealed": true,
+  "t": 3,
+  "n": 5,
+  "progress": 1,
+  "nonce": "",
+  "version": "1.18.0",
+  "build_date": "2024-10-01T00:00:00Z",
+  "migration": false,
+  "recovery_seal": false,
+  "storage_type": "raft"
+}
+```
+
+<ResponseField name="type" type="string">
+  Seal type: `shamir`, `awskms`, `gcpckms`, etc.
+</ResponseField>
+
+<ResponseField name="initialized" type="boolean">
+  Whether Vault has been initialized.
+</ResponseField>
+
+<ResponseField name="sealed" type="boolean">
+  Whether Vault is sealed.
+</ResponseField>
+
+<ResponseField name="t" type="integer">
+  Threshold number of key shares required to unseal.
+</ResponseField>
+
+<ResponseField name="n" type="integer">
+  Total number of key shares.
+</ResponseField>
+
+<ResponseField name="progress" type="integer">
+  Number of unseal key shares provided so far during an active unseal attempt.
+</ResponseField>
+
+<ResponseField name="nonce" type="string">
+  Nonce for the current unseal process. All shares provided in the same unseal attempt must include the same nonce.
+</ResponseField>
+
+<ResponseField name="version" type="string">
+  Vault version.
+</ResponseField>
+
+<ResponseField name="migration" type="boolean">
+  Whether an in-progress seal migration is underway.
+</ResponseField>
+
+<ResponseField name="recovery_seal" type="boolean">
+  Whether this is a recovery key seal.
+</ResponseField>
+
+<ResponseField name="storage_type" type="string">
+  Backend storage type (e.g. `raft`, `consul`).
+</ResponseField>
+
+## Seal Vault
+
+Seals Vault. Requires a token with `sudo` capability on `sys/seal`.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/seal`
+
+<Warning>
+Sealing Vault immediately prevents all API access. You must unseal it again to resume operations.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  http://127.0.0.1:8200/v1/sys/seal
+```
+
+```go Go SDK
+err := client.Sys().Seal()
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Unseal Vault
+
+Provides a single unseal key share. You must call this endpoint repeatedly with different shares until the threshold is reached.
+
+**Method:** `PUT` or `POST`  
+**Path:** `/v1/sys/unseal`
+
+This endpoint does not require authentication.
+
+### Request body
+
+<ParamField body="key" type="string">
+  A single unseal key share, encoded as hexadecimal or Base64. Required unless `reset` is `true`.
+</ParamField>
+
+<ParamField body="reset" type="boolean" default="false">
+  Set to `true` to discard all in-progress unseal attempts and reset the progress counter.
+</ParamField>
+
+<ParamField body="migrate" type="boolean" default="false">
+  Set to `true` when providing a key from the old seal during a seal migration.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+# Provide one unseal key share
+curl \
+  --request PUT \
+  --data '{"key": "aabbccdd..."}' \
+  http://127.0.0.1:8200/v1/sys/unseal
+
+# Reset an in-progress unseal attempt
+curl \
+  --request PUT \
+  --data '{"reset": true}' \
+  http://127.0.0.1:8200/v1/sys/unseal
+```
+
+```go Go SDK
+// Provide key shares one at a time
+status, err := client.Sys().Unseal("aabbccdd...")
+if err != nil {
+    log.Fatal(err)
+}
+if !status.Sealed {
+    fmt.Println("Vault is now unsealed")
+}
+
+// Reset unseal progress
+status, err = client.Sys().ResetUnsealProcess()
+```
+</CodeGroup>
+
+**Response (200)** — returns the current seal status after applying the key:
+
+```json
+{
+  "sealed": false,
+  "t": 3,
+  "n": 5,
+  "progress": 0
+}
+```
+
+When `sealed` is `false`, Vault has been successfully unsealed.

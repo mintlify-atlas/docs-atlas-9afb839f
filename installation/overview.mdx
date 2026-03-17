@@ -1,0 +1,170 @@
+---
+title: 'Installation overview'
+description: 'Install HashiCorp Vault on Linux, macOS, or Windows using a binary download, Homebrew, Docker, or by building from source.'
+keywords: ['vault', 'install', 'setup', 'download', 'homebrew', 'docker', 'build from source']
+---
+
+Vault is distributed as a single static binary for all supported platforms. Choose the installation method that fits your environment.
+
+## Supported platforms
+
+<CardGroup cols={3}>
+  <Card title="Linux" icon="linux">
+    amd64, arm64, 386, arm, s390x, ppc64le
+  </Card>
+  <Card title="macOS" icon="apple">
+    amd64, arm64 (Apple Silicon)
+  </Card>
+  <Card title="Windows" icon="windows">
+    amd64, 386
+  </Card>
+</CardGroup>
+
+## System requirements
+
+| Component | Minimum |
+|-----------|----------|
+| CPU | 1 core |
+| RAM | 256 MB (dev mode); 1 GB+ recommended for production |
+| Disk | 100 MB for binary; storage backend size varies |
+| OS | 64-bit Linux, macOS 11+, Windows Server 2016+ |
+
+<Note>
+Production deployments benefit significantly from more RAM. Vault keeps the encryption barrier key in memory and benefits from available memory for caching.
+</Note>
+
+## Installation methods
+
+<Tabs>
+  <Tab title="Binary download">
+    Download the appropriate package for your OS and architecture from the [HashiCorp releases page](https://releases.hashicorp.com/vault/).
+
+    ```bash
+    # Linux (amd64) example
+    curl -O https://releases.hashicorp.com/vault/1.18.0/vault_1.18.0_linux_amd64.zip
+    unzip vault_1.18.0_linux_amd64.zip
+    sudo mv vault /usr/local/bin/
+    ```
+
+    Verify the binary is executable:
+
+    ```bash
+    vault version
+    ```
+  </Tab>
+  <Tab title="Homebrew (macOS/Linux)">
+    If you use Homebrew, install Vault with:
+
+    ```bash
+    brew tap hashicorp/tap
+    brew install hashicorp/tap/vault
+    ```
+
+    Upgrade to the latest version:
+
+    ```bash
+    brew upgrade hashicorp/tap/vault
+    ```
+  </Tab>
+  <Tab title="Docker">
+    Pull the official image:
+
+    ```bash
+    docker pull hashicorp/vault
+    ```
+
+    See the [Docker deployment](/installation/docker) page for full usage instructions.
+  </Tab>
+  <Tab title="Build from source">
+    You need Go (see `.go-version` in the repository for the required version) and `make`.
+
+    ```bash
+    git clone https://github.com/hashicorp/vault.git
+    cd vault
+    make dev
+    ```
+
+    The compiled binary is placed in `./bin/vault`. Move it to a directory in your `PATH`:
+
+    ```bash
+    sudo mv ./bin/vault /usr/local/bin/
+    ```
+  </Tab>
+</Tabs>
+
+## Verify the installation
+
+After installing, confirm the binary is on your `PATH` and working:
+
+```bash
+vault version
+```
+
+Expected output:
+
+```
+Vault v1.18.0 (build date ...)
+```
+
+## Quick test with dev server
+
+Dev mode starts an in-memory, unsealed Vault server for local testing. **Never use dev mode in production** — all data is lost on restart.
+
+```bash
+vault server -dev -dev-root-token-id="root"
+```
+
+In a second terminal, configure the client:
+
+```bash
+export VAULT_ADDR='http://127.0.0.1:8200'
+export VAULT_TOKEN='root'
+```
+
+Verify connectivity:
+
+```bash
+vault status
+```
+
+<Warning>
+Dev mode stores everything in memory and starts unsealed with a known root token. It is only suitable for local experimentation.
+</Warning>
+
+## Environment variables
+
+Vault's CLI and client libraries read several environment variables. The most commonly used ones are:
+
+| Variable | Description |
+|----------|-------------|
+| `VAULT_ADDR` | Address of the Vault server. Defaults to `https://127.0.0.1:8200`. |
+| `VAULT_TOKEN` | Vault authentication token for CLI requests. |
+| `VAULT_CACERT` | Path to a PEM-encoded CA certificate file for TLS verification. |
+| `VAULT_CAPATH` | Path to a directory of PEM-encoded CA certificate files. |
+| `VAULT_CLIENT_CERT` | Path to a PEM-encoded client certificate for mTLS. |
+| `VAULT_CLIENT_KEY` | Path to the private key for the client certificate. |
+| `VAULT_SKIP_VERIFY` | Set to `true` to disable TLS certificate verification (not recommended). |
+| `VAULT_NAMESPACE` | Default namespace for all requests (Vault Enterprise). |
+| `VAULT_TLS_SERVER_NAME` | Expected server name for TLS SNI verification. |
+| `VAULT_FORMAT` | Output format for CLI commands (`table`, `json`, `yaml`). |
+| `VAULT_MAX_RETRIES` | Maximum number of retries on server errors. |
+| `VAULT_CLIENT_TIMEOUT` | Timeout for HTTP requests (e.g., `60s`). |
+| `VAULT_LOG_LEVEL` | Log verbosity: `trace`, `debug`, `info`, `warn`, `error`. |
+| `VAULT_LOG_FORMAT` | Log format: `standard` or `json`. |
+| `VAULT_API_ADDR` | Advertised API address for cluster redirects. |
+| `VAULT_CLUSTER_ADDR` | Advertised cluster address for server-to-server communication. |
+
+<Tip>
+Set `VAULT_ADDR` and `VAULT_TOKEN` in your shell profile or a secrets manager to avoid passing them on every command.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Docker deployment" icon="docker" href="/installation/docker">
+    Run Vault in containers for development or production.
+  </Card>
+  <Card title="Server configuration" icon="gear" href="/installation/configuration">
+    Configure listeners, storage, seals, and telemetry.
+  </Card>
+</CardGroup>

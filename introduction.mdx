@@ -1,0 +1,71 @@
+---
+title: Introduction to Vault
+description: Learn what HashiCorp Vault is, what problems it solves, and how it works at a high level.
+keywords: [vault, secrets management, encryption, dynamic secrets, security]
+---
+
+Vault is a tool for securely accessing secrets. A secret is anything you want to tightly control access to — API keys, passwords, certificates, database credentials, or any other sensitive value. Vault provides a unified interface to any secret, enforces tight access control, and records a detailed audit log of every interaction.
+
+Modern systems require access to many secrets at once: database credentials, API keys for external services, credentials for service-to-service communication, and more. Managing who accesses what, rolling keys on a schedule, storing secrets securely, and maintaining a full audit trail is complex and platform-specific. Vault solves all of these problems in a single tool.
+
+## Key features
+
+<AccordionGroup>
+  <Accordion title="Secure secret storage">
+    Vault stores arbitrary key/value pairs and encrypts them before writing to persistent storage. Access to the raw storage backend is not sufficient to read your secrets — the data is encrypted at rest using AES-GCM via the security barrier. Vault supports writing to disk, Consul, integrated Raft storage, and more.
+  </Accordion>
+
+  <Accordion title="Dynamic secrets">
+    Vault generates secrets on demand for certain systems, such as AWS or SQL databases. When an application needs credentials, it requests them from Vault. Vault creates a short-lived keypair or database user with the right permissions, returns it to the caller, and automatically revokes it when the lease expires. Dynamic secrets eliminate long-lived credentials entirely.
+  </Accordion>
+
+  <Accordion title="Data encryption">
+    Vault can encrypt and decrypt data without storing it. This lets security teams define encryption parameters while developers store encrypted data in external systems like SQL databases, without needing to implement their own encryption. The Transit secrets engine handles this use case.
+  </Accordion>
+
+  <Accordion title="Leasing and renewal">
+    Vault associates a lease with every secret. At the end of the lease period, Vault automatically revokes the secret. Clients can renew leases before expiry using the built-in renew API. The default maximum lease TTL is 32 days, and the default lease TTL matches this maximum.
+  </Accordion>
+
+  <Accordion title="Revocation">
+    Vault has built-in support for secret revocation. You can revoke a single secret, all secrets under a path, all secrets issued to a specific token, or all secrets of a particular type. This supports key rotation workflows and lets you lock down systems immediately in response to a security incident.
+  </Accordion>
+</AccordionGroup>
+
+## How Vault works
+
+Vault is built around a **security barrier** — an AES-GCM encrypted layer that wraps all persistent storage. The barrier must be unsealed before Vault can serve any requests.
+
+When a client interacts with Vault, the flow is:
+
+1. **Authentication** — The client presents credentials to an auth method (token, AppRole, AWS IAM, Kubernetes, etc.). Vault validates the credentials and issues a token.
+2. **Authorization** — Vault checks the token's attached policies to determine which paths and operations are permitted.
+3. **Secret access** — The request is routed to the appropriate secrets engine (KV, AWS, database, PKI, etc.), which fulfills the request and returns a secret along with a lease.
+4. **Audit** — Every request and response is logged to all configured audit devices before the response is returned.
+
+```
+Client → Auth Method → Token + Policies → Secrets Engine → Secret + Lease
+                                        ↓
+                                  Audit Log
+```
+
+### Sealing and unsealing
+
+Vault starts in a sealed state. In this state it knows where to find its storage and how to decrypt it, but cannot do so until it receives the unseal key. By default, Vault uses Shamir secret sharing: the master key is split into shares, and a threshold number of shares must be provided to reconstruct it and unseal the barrier.
+
+Once unsealed, Vault loads its configuration (mounts, auth methods, policies) from encrypted storage and begins serving requests. On shutdown or explicit seal, all in-memory secrets are cleared.
+
+### The path model
+
+Everything in Vault is addressed by a path. Secrets engines are mounted at paths (e.g. `secret/`, `aws/`, `pki/`), auth methods at `auth/<name>/`, and the system backend at `sys/`. Policies grant or deny access to specific paths and operations.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get Vault running locally in minutes. Store and retrieve your first secret.
+  </Card>
+  <Card title="Core concepts" icon="book-open" href="/concepts">
+    Understand secrets engines, auth methods, policies, tokens, and leases.
+  </Card>
+</CardGroup>

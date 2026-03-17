@@ -1,0 +1,120 @@
+---
+title: 'TLS certificate auth method'
+description: 'The TLS certificate auth method lets clients authenticate to Vault by presenting a valid TLS client certificate signed by a trusted CA.'
+keywords: ['vault', 'cert', 'tls', 'certificate', 'auth', 'x509', 'mtls', 'ocsp']
+---
+
+The TLS certificate auth method authenticates clients using a TLS client certificate. Vault verifies the certificate is signed by a trusted CA and optionally matches additional constraints such as the subject common name, DNS SANs, or URI SANs.
+
+## Enable the method
+
+```bash
+vault auth enable cert
+```
+
+## Register a trusted certificate
+
+You register a CA certificate (or an individual client certificate) as a named role. Any client presenting a certificate signed by that CA — and matching the configured constraints — is authenticated under that role.
+
+```bash
+vault write auth/cert/certs/my-cert-role \
+  certificate=@/path/to/ca.pem \
+  token_policies=default,my-app-policy \
+  token_ttl=1h
+```
+
+### Certificate role parameters
+
+| Parameter | Description |
+|---|---|
+| `certificate` | PEM-encoded CA certificate to trust, or the client certificate itself. Required. |
+| `allowed_names` | Comma-separated list of allowed subject common names or DNS SANs. Glob matching is supported. |
+| `allowed_dns_sans` | Allowed DNS SANs. Supports glob patterns. |
+| `allowed_email_sans` | Allowed email SANs. Supports glob patterns. |
+| `allowed_uri_sans` | Allowed URI SANs. Supports glob patterns. |
+| `allowed_organizational_units` | Allowed organizational unit values in the certificate subject. |
+| `required_extensions` | Comma-separated list of OID:value pairs that must be present in the certificate extensions. |
+| `token_policies` | Policies to attach to the issued token. |
+| `token_ttl` | Default TTL for issued tokens. |
+| `token_max_ttl` | Maximum lifetime for issued tokens. |
+| `ocsp_enabled` | Verify certificate revocation status using OCSP. |
+| `ocsp_fail_open` | If OCSP cannot be reached, allow login to proceed. Default: `false`. |
+| `ocsp_servers_override` | Override the OCSP server URLs from the certificate's AIA extension. |
+
+## List certificate roles
+
+```bash
+vault list auth/cert/certs
+```
+
+## Read a certificate role
+
+```bash
+vault read auth/cert/certs/my-cert-role
+```
+
+## Delete a certificate role
+
+```bash
+vault delete auth/cert/certs/my-cert-role
+```
+
+## Log in
+
+The client presents its TLS client certificate during the TLS handshake. The login endpoint is unauthenticated — the certificate itself is the credential.
+
+Using the Vault CLI with a client certificate:
+
+```bash
+vault login \
+  -method=cert \
+  -client-cert=/path/to/client.pem \
+  -client-key=/path/to/client-key.pem \
+  name=my-cert-role
+```
+
+Using curl:
+
+```bash
+curl --request POST \
+  --cert /path/to/client.pem \
+  --key /path/to/client-key.pem \
+  --cacert /path/to/vault-ca.pem \
+  --data '{"name": "my-cert-role"}' \
+  https://vault.example.com/v1/auth/cert/login
+```
+
+If you omit the `name` parameter, Vault matches the certificate against all registered roles and uses the first match.
+
+<Note>
+  The client certificate is presented at the TLS layer, not in the HTTP body. Vault must be configured with TLS enabled for this auth method to work.
+</Note>
+
+## CRL-based revocation
+
+You can upload a CRL to Vault so that certificates on the CRL are denied even if they otherwise match a registered role:
+
+```bash
+vault write auth/cert/crls/my-crl \
+  pem=@/path/to/crl.pem
+```
+
+List CRLs:
+
+```bash
+vault list auth/cert/crls
+```
+
+## OCSP configuration
+
+Enable OCSP verification on a certificate role to check real-time revocation status:
+
+```bash
+vault write auth/cert/certs/my-cert-role \
+  certificate=@/path/to/ca.pem \
+  ocsp_enabled=true \
+  ocsp_fail_open=false \
+  token_policies=my-app-policy
+```
+
+With `ocsp_fail_open=false` (the default), Vault denies login if it cannot reach the OCSP responder. Set it to `true` to allow login even when the OCSP server is unavailable.

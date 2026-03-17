@@ -1,0 +1,154 @@
+---
+title: 'AWS auth method'
+description: 'The AWS auth method lets EC2 instances and IAM principals authenticate to Vault using AWS credentials, without requiring static secrets.'
+keywords: ['vault', 'aws', 'auth', 'ec2', 'iam', 'instance profile']
+---
+
+The AWS auth method provides two distinct mechanisms for AWS workloads to authenticate to Vault:
+
+- **EC2 auth**: an EC2 instance proves its identity using the AWS instance identity document, which is signed by AWS.
+- **IAM auth**: any AWS principal (IAM user, role, Lambda function, ECS task, etc.) proves its identity by making a signed `sts:GetCallerIdentity` request.
+
+<Info>
+  IAM auth is the recommended method for most use cases. It works for any AWS identity, not just EC2 instances.
+</Info>
+
+## Enable the method
+
+```bash
+vault auth enable aws
+```
+
+## Configure AWS credentials
+
+Vault uses AWS credentials to verify incoming authentication requests. For EC2 auth, Vault calls `ec2:DescribeInstances`. For IAM auth, Vault calls `sts:GetCallerIdentity`.
+
+Provide static credentials explicitly:
+
+```bash
+vault write auth/aws/config/client \
+  access_key=AKIAIOSFODNN7EXAMPLE \
+  secret_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+  region=us-east-1
+```
+
+Alternatively, leave the credentials unconfigured and attach an IAM role to the Vault server. Vault will use the EC2 instance metadata service or the ECS task role automatically.
+
+<Tip>
+  Using an attached IAM role is more secure than static credentials and removes the need to rotate access keys.
+</Tip>
+
+## Create a role
+
+Roles define which AWS identities are allowed to authenticate and which Vault policies they receive.
+
+<Tabs>
+  <Tab title="IAM role">
+    ```bash
+    vault write auth/aws/role/my-role \
+      auth_type=iam \
+      bound_iam_principal_arn=arn:aws:iam::123456789012:role/my-app-role \
+      token_policies=default,my-app-policy \
+      token_ttl=1h \
+      token_max_ttl=4h
+    ```
+
+    Use a wildcard to match all roles in an account:
+
+    ```bash
+    vault write auth/aws/role/my-role \
+      auth_type=iam \
+      bound_iam_principal_arn="arn:aws:iam::123456789012:role/*" \
+      token_policies=default
+    ```
+  </Tab>
+  <Tab title="EC2 role">
+    ```bash
+    vault write auth/aws/role/my-ec2-role \
+      auth_type=ec2 \
+      bound_ami_id=ami-0abcdef1234567890 \
+      bound_account_id=123456789012 \
+      bound_region=us-east-1 \
+      token_policies=default,my-app-policy \
+      token_ttl=1h
+    ```
+  </Tab>
+</Tabs>
+
+### IAM role parameters
+
+| Parameter | Description |
+|---|---|
+| `auth_type` | `iam` or `ec2`. Cannot be changed after creation. |
+| `bound_iam_principal_arn` | ARN(s) of the IAM principal(s) allowed to authenticate. Supports wildcards. |
+| `token_policies` | Policies to attach to the issued token. |
+| `token_ttl` | Default token TTL. |
+| `token_max_ttl` | Maximum token TTL. |
+
+### EC2 role parameters
+
+| Parameter | Description |
+|---|---|
+| `bound_ami_id` | Restrict to instances using this AMI ID. |
+| `bound_account_id` | Restrict to instances in this AWS account. |
+| `bound_region` | Restrict to instances in this region. |
+| `bound_iam_role_arn` | Restrict to instances with this IAM role attached. |
+| `bound_iam_instance_profile_arn` | Restrict to instances with this instance profile. |
+
+## Log in from an EC2 instance
+
+On the EC2 instance, retrieve the signed identity document and send it to Vault:
+
+```bash
+# Fetch the PKCS7 identity document from the instance metadata service
+IDENTITY=$(curl -s http://169.254.169.254/latest/dynamic/instance-identity/pkcs7 | tr -d '\n')
+
+vault write auth/aws/login \
+  role=my-ec2-role \
+  pkcs7="$IDENTITY"
+```
+
+For IMDSv2 (recommended):
+
+```bash
+TOKEN=$(curl -s -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 21600" \
+  http://169.254.169.254/latest/api/token)
+
+IDENTITY=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/dynamic/instance-identity/pkcs7 | tr -d '\n')
+
+vault write auth/aws/login \
+  role=my-ec2-role \
+  pkcs7="$IDENTITY"
+```
+
+## Log in via IAM
+
+For IAM auth, Vault SDKs and the Vault CLI construct and sign the `sts:GetCallerIdentity` request on your behalf:
+
+```bash
+vault login -method=aws role=my-role
+```
+
+Using the API directly, you generate a signed request and send the headers to Vault:
+
+```bash
+vault write auth/aws/login \
+  role=my-role \
+  iam_http_request_method=POST \
+  iam_request_url=$(echo -n "https://sts.amazonaws.com/" | base64) \
+  iam_request_body=$(echo -n "Action=GetCallerIdentity&Version=2011-06-15" | base64) \
+  iam_request_headers=<base64-encoded-signed-headers>
+```
+
+<Note>
+  When running on EC2, Lambda, or ECS, AWS SDKs automatically provide the credentials needed to sign the request. You do not need to supply static credentials.
+</Note>
+
+## Rotate the root credentials
+
+Vault can rotate the AWS credentials it uses to verify authentication requests:
+
+```bash
+vault write -f auth/aws/config/rotate-root
+```

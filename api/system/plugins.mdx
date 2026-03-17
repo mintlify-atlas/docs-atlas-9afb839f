@@ -1,0 +1,248 @@
+---
+title: '/sys/plugins/catalog'
+description: 'API reference for /sys/plugins/catalog endpoints to list, register, read, and deregister plugins.'
+keywords: ['vault', 'plugins', 'sys/plugins/catalog', 'register plugin', 'deregister plugin']
+---
+
+The plugin catalog stores registered external plugins. You must register a plugin before mounting it as a secrets engine or auth method.
+
+## List plugins
+
+Returns all registered plugins, grouped by type.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/plugins/catalog`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/plugins/catalog
+```
+
+```go Go SDK
+resp, err := client.Sys().ListPlugins(&api.ListPluginsInput{
+    Type: api.PluginTypeUnknown, // list all types
+})
+if err != nil {
+    log.Fatal(err)
+}
+for pluginType, names := range resp.PluginsByType {
+    fmt.Printf("%s: %v\n", pluginType, names)
+}
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "auth": ["approle", "aws", "github"],
+    "database": ["mysql-database-plugin"],
+    "secret": ["aws", "kv", "pki"],
+    "detailed": [
+      {
+        "type": "auth",
+        "name": "approle",
+        "builtin": true,
+        "version": "v1.18.0+builtin",
+        "deprecation_status": ""
+      }
+    ]
+  }
+}
+```
+
+<ResponseField name="auth" type="string[]">Names of registered auth plugins.</ResponseField>
+<ResponseField name="database" type="string[]">Names of registered database plugins.</ResponseField>
+<ResponseField name="secret" type="string[]">Names of registered secrets engine plugins.</ResponseField>
+<ResponseField name="detailed" type="object[]">
+  Detailed information about each plugin.
+  <Expandable title="properties">
+    <ResponseField name="type" type="string">Plugin type.</ResponseField>
+    <ResponseField name="name" type="string">Plugin name.</ResponseField>
+    <ResponseField name="builtin" type="boolean">Whether this is a built-in plugin.</ResponseField>
+    <ResponseField name="version" type="string">Plugin version string.</ResponseField>
+    <ResponseField name="sha256" type="string">SHA-256 checksum of the plugin binary.</ResponseField>
+    <ResponseField name="deprecation_status" type="string">Deprecation status, if any.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Read a plugin
+
+Returns information about a specific registered plugin.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/plugins/catalog/:type/:name`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/plugins/catalog/secret/my-plugin
+```
+
+```go Go SDK
+pluginInfo, err := client.Sys().GetPlugin(&api.GetPluginInput{
+    Name: "my-plugin",
+    Type: api.PluginTypeSecrets,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(pluginInfo.SHA256)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "args": [],
+    "builtin": false,
+    "command": "vault-plugin-secrets-myplugin",
+    "name": "my-plugin",
+    "sha256": "abc123...",
+    "version": "v1.0.0"
+  }
+}
+```
+
+## Register a plugin
+
+Registers an external plugin in the catalog.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/plugins/catalog/:type/:name`
+
+### Request body
+
+<ParamField body="sha256" type="string" required>
+  SHA-256 checksum of the plugin binary. Vault verifies this before executing the plugin.
+</ParamField>
+
+<ParamField body="command" type="string" required>
+  The name of the plugin binary in the plugin directory. Must not contain path separators.
+</ParamField>
+
+<ParamField body="args" type="string[]">
+  Additional arguments to pass to the plugin at startup.
+</ParamField>
+
+<ParamField body="version" type="string">
+  Optional semantic version string for this plugin registration.
+</ParamField>
+
+<ParamField body="oci_image" type="string">
+  OCI image reference if running the plugin in a container.
+</ParamField>
+
+<ParamField body="runtime" type="string">
+  Plugin runtime to use when running the plugin (for containerized plugins).
+</ParamField>
+
+<ParamField body="env" type="string[]">
+  Environment variables to set for the plugin process, in `KEY=value` format.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{
+    "sha256": "abc123def456...",
+    "command": "vault-plugin-secrets-myplugin",
+    "version": "v1.0.0"
+  }' \
+  http://127.0.0.1:8200/v1/sys/plugins/catalog/secret/my-plugin
+```
+
+```go Go SDK
+_, err := client.Sys().RegisterPluginDetailed(&api.RegisterPluginInput{
+    Name:    "my-plugin",
+    Type:    api.PluginTypeSecrets,
+    SHA256:  "abc123def456...",
+    Command: "vault-plugin-secrets-myplugin",
+    Version: "v1.0.0",
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+<Note>
+The plugin binary must exist in Vault's configured `plugin_directory` before you register it.
+</Note>
+
+## Deregister a plugin
+
+Removes a plugin from the catalog. Any mounted instances of the plugin continue running until reloaded.
+
+**Method:** `DELETE`  
+**Path:** `/v1/sys/plugins/catalog/:type/:name`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request DELETE \
+  "http://127.0.0.1:8200/v1/sys/plugins/catalog/secret/my-plugin?version=v1.0.0"
+```
+
+```go Go SDK
+err := client.Sys().DeregisterPlugin(&api.DeregisterPluginInput{
+    Name:    "my-plugin",
+    Type:    api.PluginTypeSecrets,
+    Version: "v1.0.0",
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Reload a plugin
+
+Reloads all mounted instances of a plugin. Use this after updating the plugin binary.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/plugins/reload/backend`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{"plugin": "my-plugin", "scope": "global"}' \
+  http://127.0.0.1:8200/v1/sys/plugins/reload/backend
+```
+
+```go Go SDK
+reloadID, err := client.Sys().ReloadPlugin(&api.ReloadPluginInput{
+    Plugin: "my-plugin",
+    Scope:  "global",
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("Reload ID:", reloadID)
+```
+</CodeGroup>
+
+**Response (200)** when scope is `global`:
+
+```json
+{
+  "data": {
+    "reload_id": "d82f3f09-d28e-c26c-bf23-a84e2b0af0a4"
+  }
+}
+```

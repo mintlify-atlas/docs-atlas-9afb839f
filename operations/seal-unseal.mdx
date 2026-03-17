@@ -1,0 +1,255 @@
+---
+title: 'Seal and unseal operations'
+description: 'Understand the Vault seal/unseal process, Shamir secret sharing, auto-unseal, and seal migration.'
+keywords: ['seal', 'unseal', 'shamir', 'barrier', 'auto-unseal', 'kms', 'recovery keys']
+---
+
+# Seal and unseal operations
+
+Vault uses a **seal/unseal** mechanism to protect the encryption key that secures all stored data. When Vault starts — or after a crash or restart — it is sealed and cannot process requests until you provide enough key material to reconstruct the root key.
+
+## The barrier
+
+Vault stores all its data encrypted via an **AES-256-GCM barrier**. The barrier key (root key) is itself encrypted and stored. The seal/unseal process is how Vault obtains access to that barrier key.
+
+While sealed, Vault:
+- Holds no sensitive key material in memory.
+- Refuses all API requests except `sys/seal-status` and `sys/unseal`.
+- Cannot read or write any secrets.
+
+Once unsealed, the root key is held in memory and used to encrypt and decrypt all barrier operations.
+
+## Shamir secret sharing
+
+By default, Vault uses **Shamir's secret sharing** to split the root key into multiple **unseal key shares**. A configurable threshold of those shares must be presented to reconstruct the key.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `key-shares` (`-n`) | 5 | Total number of unseal key shares generated. |
+| `key-threshold` (`-t`) | 3 | Minimum shares required to reconstruct the root key. |
+
+With the defaults, five key shares are created and any three of them unseal the cluster. Distribute shares to different trusted individuals so no single person can unseal Vault alone.
+
+<Warning>
+Vault does not store the root key. If you lose more than `key-shares - key-threshold` shares, the cluster becomes permanently sealed and all data is unrecoverable.
+</Warning>
+
+## Initializing Vault
+
+Initialization is a one-time operation that prepares the storage backend, generates the root key, and emits unseal key shares.
+
+```bash
+vault operator init
+```
+
+With custom key shares and threshold:
+
+```bash
+vault operator init \
+  -key-shares=5 \
+  -key-threshold=3
+```
+
+Encrypt unseal keys with PGP public keys so each key holder receives an encrypted share:
+
+```bash
+vault operator init \
+  -key-shares=3 \
+  -key-threshold=2 \
+  -pgp-keys="keybase:alice,keybase:bob,keybase:carol"
+```
+
+The output includes the unseal keys and an initial root token:
+
+```
+Unseal Key 1: ...
+Unseal Key 2: ...
+Unseal Key 3: ...
+Unseal Key 4: ...
+Unseal Key 5: ...
+
+Initial Root Token: hvs.CAESIB...
+```
+
+<Warning>
+Store unseal keys and the initial root token securely and separately. They are shown only once.
+</Warning>
+
+In an HA cluster, you only need to run `vault operator init` against **one** node. The initialization writes to the shared storage backend that all nodes read.
+
+## Unsealing
+
+After initialization (or after any restart), run `vault operator unseal` once per required key share. Vault accumulates shares in memory until the threshold is met.
+
+```bash
+vault operator unseal
+# Prompted: Unseal Key (will be hidden): <enter share 1>
+
+vault operator unseal
+# Prompted: Unseal Key (will be hidden): <enter share 2>
+
+vault operator unseal
+# Prompted: Unseal Key (will be hidden): <enter share 3>
+```
+
+Each call reports progress:
+
+```
+Key                Value
+---                -----
+Seal Type          shamir
+Initialized        true
+Sealed             true
+Total Shares       5
+Threshold          3
+Unseal Progress    2/3
+```
+
+Once the threshold is reached, `Sealed` becomes `false` and Vault begins serving requests.
+
+<Tip>
+Do not pass the key as a command-line argument (`vault operator unseal <key>`). The key will appear in your shell history. Always enter it interactively.
+</Tip>
+
+To discard a partially entered unseal sequence and start over:
+
+```bash
+vault operator unseal -reset
+```
+
+## Checking seal status
+
+```bash
+vault status
+```
+
+```
+Key             Value
+---             -----
+Seal Type       shamir
+Initialized     true
+Sealed          false
+Total Shares    5
+Threshold       3
+Version         1.18.0
+Build Date      2024-10-28
+Storage Type    raft
+Cluster Name    vault-cluster
+Cluster ID      ...
+HA Enabled      true
+HA Cluster      https://vault-node-1.example.com:8201
+HA Mode         active
+Active Since    2024-10-28T10:00:00Z
+```
+
+## Sealing
+
+Sealing discards the in-memory root key. If an unseal is in progress, sealing resets the counter so all shares must be re-entered.
+
+```bash
+vault operator seal
+```
+
+Sealing requires a token with root privileges or the `sudo` capability on `sys/seal`. Use it when you suspect the node is compromised or before planned maintenance.
+
+## Auto-unseal
+
+Auto-unseal delegates the task of obtaining the root key to an external key management service (KMS). Instead of Shamir shares, the root key is encrypted with a KMS key. Vault contacts the KMS on start-up to decrypt and load the root key automatically.
+
+With auto-unseal enabled, `vault operator init` generates **recovery keys** (also Shamir-split) instead of unseal keys. Recovery keys are used for emergency operations such as key rotation or seal migration.
+
+<Tabs>
+  <Tab title="AWS KMS">
+    ```hcl
+    seal "awskms" {
+      region     = "us-east-1"
+      kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/mrk-abc123"
+    }
+    ```
+    The Vault process needs IAM permissions for `kms:Encrypt`, `kms:Decrypt`, and `kms:DescribeKey` on the key.
+  </Tab>
+  <Tab title="Azure Key Vault">
+    ```hcl
+    seal "azurekeyvault" {
+      tenant_id      = "00000000-0000-0000-0000-000000000000"
+      client_id      = "00000000-0000-0000-0000-000000000000"
+      client_secret  = "..."
+      vault_name     = "my-key-vault"
+      key_name       = "vault-unseal-key"
+    }
+    ```
+  </Tab>
+  <Tab title="GCP Cloud KMS">
+    ```hcl
+    seal "gcpckms" {
+      project    = "my-gcp-project"
+      region     = "global"
+      key_ring   = "vault-keyring"
+      crypto_key = "vault-unseal-key"
+    }
+    ```
+    The service account needs `cloudkms.cryptoKeyVersions.useToEncrypt` and `cloudkms.cryptoKeyVersions.useToDecrypt`.
+  </Tab>
+</Tabs>
+
+### Initializing with auto-unseal
+
+When a `seal` block is configured, use the recovery key flags instead:
+
+```bash
+vault operator init \
+  -recovery-shares=5 \
+  -recovery-threshold=3
+```
+
+## Seal migration
+
+Seal migration moves from one seal type to another (for example, from Shamir to AWS KMS, or between KMS providers) without data loss.
+
+<Steps>
+  <Step title="Add the new seal configuration">
+    Add the target `seal` block to your Vault configuration alongside the existing one, marking the existing seal as `disabled`:
+    ```hcl
+    # New seal (target)
+    seal "awskms" {
+      region     = "us-east-1"
+      kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/mrk-abc123"
+    }
+
+    # Old seal — keep until migration is complete
+    seal "shamir" {
+      disabled = true
+    }
+    ```
+  </Step>
+
+  <Step title="Restart Vault">
+    Restart the Vault process so it picks up the new configuration. Vault will start in migration mode.
+  </Step>
+
+  <Step title="Unseal with the migration flag">
+    Provide the old Shamir unseal keys with the `-migrate` flag:
+    ```bash
+    vault operator unseal -migrate
+    ```
+    Repeat for each required key share. Once the threshold is met, migration begins.
+  </Step>
+
+  <Step title="Complete migration on all nodes">
+    Perform the same migration unseal on every node in the cluster.
+  </Step>
+
+  <Step title="Remove the old seal configuration">
+    Once all nodes are unsealing via the new KMS, remove the `disabled` seal block from your configuration and reload.
+  </Step>
+</Steps>
+
+## Emergency unsealing via recovery keys
+
+If you use auto-unseal and the KMS becomes unavailable, you can unseal manually using recovery keys:
+
+```bash
+vault operator unseal -migrate
+```
+
+Vault will prompt for recovery key shares. This transitions the cluster back to Shamir mode for the current session.

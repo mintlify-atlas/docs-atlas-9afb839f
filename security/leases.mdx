@@ -1,0 +1,162 @@
+---
+title: 'Lease management'
+description: 'Every secret Vault issues carries a lease. Learn how leases work, how to renew and revoke them, and how TTLs are enforced.'
+keywords: ['vault', 'leases', 'ttl', 'renewal', 'revocation', 'expiration', 'lease id']
+---
+
+Every secret Vault generates — database credentials, AWS access keys, PKI certificates — is issued with a **lease**. The lease binds the secret to a TTL and tells Vault how to clean it up when the secret is no longer needed.
+
+When a lease expires and is not renewed, Vault automatically revokes the underlying secret through the same secrets engine that created it. For example, an expired database credential lease triggers Vault to call the database and drop that user.
+
+## Lease IDs and format
+
+Every leased secret has a unique lease ID. The ID encodes the path and a UUID:
+
+```
+database/creds/my-role/7f6a6ef4-d301-4b5a-b5ca-81e3b6ce3e30
+```
+
+The prefix (`database/creds/my-role`) tells you which secrets engine and role issued the secret. You need this ID to renew or revoke the lease.
+
+## Default and max TTL
+
+Vault applies TTLs from the most specific configuration to the least:
+
+1. **Secret-level TTL** — set by the secrets engine when it issues the secret
+2. **Mount max TTL** — the maximum TTL for the secrets engine mount
+3. **System max TTL** — the global limit from the `max_lease_ttl` configuration setting
+
+The default and maximum lease TTL from `vault/expiration.go`:
+
+```go
+maxLeaseTTL     = 32 * 24 * time.Hour  // 768 hours
+defaultLeaseTTL = maxLeaseTTL           // 768 hours
+```
+
+You can lower these per-mount:
+
+```bash
+vault secrets tune -max-lease-ttl=4h database/
+```
+
+## Listing leases
+
+List all active leases by path prefix:
+
+```bash
+vault list sys/leases/lookup/
+```
+
+List leases for a specific secrets engine:
+
+```bash
+vault list sys/leases/lookup/database/creds/
+```
+
+## Lease lookup
+
+Inspect the details of a specific lease — its remaining TTL, issue time, and renewability:
+
+```bash
+vault lease lookup <lease-id>
+```
+
+Example:
+
+```bash
+vault lease lookup database/creds/my-role/7f6a6ef4-d301-4b5a-b5ca-81e3b6ce3e30
+```
+
+```
+Key             Value
+---             -----
+expire_time     2024-01-15T10:30:00Z
+issue_time      2024-01-15T09:30:00Z
+last_renewal    n/a
+renewable       true
+ttl             59m
+```
+
+## Renewing a lease
+
+Renew a lease to extend the TTL and keep the underlying secret valid:
+
+```bash
+vault lease renew <lease-id>
+```
+
+Request a specific increment:
+
+```bash
+vault lease renew -increment=1h <lease-id>
+```
+
+Vault caps the renewal at the mount's max TTL. If the requested increment would exceed the max, Vault renews up to the maximum instead.
+
+<Note>
+  Not all leases are renewable. Check the `renewable` field in the lease lookup output. Dynamic secrets from most secrets engines are renewable, but some — like one-time-use secrets — are not.
+</Note>
+
+## Revoking a lease
+
+Revoke a lease immediately. Vault calls the underlying secrets engine to delete the secret:
+
+```bash
+vault lease revoke <lease-id>
+```
+
+Example:
+
+```bash
+vault lease revoke database/creds/my-role/7f6a6ef4-d301-4b5a-b5ca-81e3b6ce3e30
+```
+
+## Prefix revocation
+
+Revoke all leases whose IDs share a common prefix. This is useful for bulk cleanup — for example, revoking all AWS credentials issued by a specific role, or all secrets from a secrets engine before you decommission it.
+
+```bash
+vault lease revoke -prefix aws/
+```
+
+Revoke all leases from the `database/creds/my-role` path:
+
+```bash
+vault lease revoke -prefix database/creds/my-role/
+```
+
+<Warning>
+  Prefix revocation is immediate and irreversible. All matching secrets are deleted in the backing system. Confirm the prefix carefully before running this command.
+</Warning>
+
+## Sync leases
+
+If Vault's internal lease records get out of sync with the backing storage (for example, after a restore), you can tidy up orphaned lease entries:
+
+```bash
+vault write -f sys/leases/tidy
+```
+
+## Token leases
+
+Tokens also have associated lease entries, tracked separately from secret leases. A token's TTL is its lease. Renewing a token extends this lease.
+
+Token leases are stored under `expire/token/` in Vault's internal storage. When you list `sys/leases/lookup/`, you see only secret leases, not token leases.
+
+## System max TTL configuration
+
+Set the system-wide maximum lease TTL in your Vault server configuration file:
+
+```hcl
+# config.hcl
+max_lease_ttl = "768h"  # 32 days (the default)
+```
+
+Or configure it per secrets engine mount:
+
+```bash
+vault secrets tune \
+  -default-lease-ttl=1h \
+  -max-lease-ttl=24h \
+  aws/
+```

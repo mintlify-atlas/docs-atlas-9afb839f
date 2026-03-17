@@ -1,0 +1,103 @@
+---
+title: 'vault status'
+description: 'Print the current seal and HA status of a Vault server. Returns a meaningful exit code that reflects the seal state.'
+keywords: ['vault', 'status', 'seal', 'HA', 'health check']
+---
+
+## Usage
+
+```bash
+vault status [options]
+```
+
+## Description
+
+Prints the current state of Vault, including whether it is sealed and whether HA mode is enabled. This command returns information regardless of whether Vault is sealed.
+
+The exit code reflects the seal status:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Vault is unsealed |
+| `1` | An error occurred |
+| `2` | Vault is sealed |
+
+<Info>
+  `vault status` always queries the root namespace, even when `-namespace` is set. The seal-status endpoint is not available in other namespaces until Vault is unsealed.
+</Info>
+
+## Flags
+
+This command accepts the [global HTTP flags](/cli/overview#global-flags) and the `-format` output flag.
+
+## Examples
+
+<Steps>
+  <Step title="Check status (table output)">
+    ```bash
+    vault status
+    ```
+
+    ```
+    Key             Value
+    ---             -----
+    Seal Type       shamir
+    Initialized     true
+    Sealed          false
+    Total Shares    5
+    Threshold       3
+    Version         1.18.0
+    Build Date      2024-01-01T00:00:00Z
+    Storage Type    raft
+    Cluster Name    vault-cluster
+    Cluster ID      abc123...
+    HA Enabled      true
+    HA Cluster      https://127.0.0.1:8201
+    HA Mode         active
+    Active Since    2024-01-01T00:00:00Z
+    ```
+  </Step>
+  <Step title="Check status as JSON">
+    ```bash
+    vault status -format=json
+    ```
+
+    ```json
+    {
+      "type": "shamir",
+      "initialized": true,
+      "sealed": false,
+      "t": 3,
+      "n": 5,
+      "progress": 0,
+      "version": "1.18.0",
+      "storage_type": "raft",
+      "ha_enabled": true
+    }
+    ```
+  </Step>
+  <Step title="Use in a script to check if Vault is unsealed">
+    ```bash
+    vault status > /dev/null 2>&1
+    if [ $? -eq 0 ]; then
+      echo "Vault is unsealed"
+    elif [ $? -eq 2 ]; then
+      echo "Vault is sealed"
+    fi
+    ```
+  </Step>
+</Steps>
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault operator unseal" href="/cli/operator-unseal" icon="lock-open">
+    Unseal Vault with a key share
+  </Card>
+  <Card title="vault operator seal" href="/cli/operator-seal" icon="lock">
+    Seal the Vault server
+  </Card>
+  <Card title="vault operator init" href="/cli/operator-init" icon="play">
+    Initialize a new Vault cluster
+  </Card>
+</CardGroup>

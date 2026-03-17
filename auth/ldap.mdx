@@ -1,0 +1,120 @@
+---
+title: 'LDAP auth method'
+description: 'The LDAP auth method lets users authenticate to Vault using credentials stored in an LDAP directory such as Active Directory or OpenLDAP.'
+keywords: ['vault', 'ldap', 'auth', 'active directory', 'openldap', 'groups']
+---
+
+The LDAP auth method authenticates users against an LDAP directory. After authentication, Vault maps the user's LDAP groups (or the user entry itself) to Vault policies.
+
+## Enable the method
+
+```bash
+vault auth enable ldap
+```
+
+## Configure the connection
+
+```bash
+vault write auth/ldap/config \
+  url=ldap://ldap.example.com \
+  binddn="cn=vault,dc=example,dc=com" \
+  bindpass=vault-bind-password \
+  userdn="ou=users,dc=example,dc=com" \
+  userattr=uid \
+  groupdn="ou=groups,dc=example,dc=com" \
+  groupattr=cn \
+  groupfilter="(|(memberUid={{.Username}})(member={{.UserDN}}))" \
+  insecure_tls=false \
+  starttls=true
+```
+
+### Key configuration parameters
+
+| Parameter | Description |
+|---|---|
+| `url` | LDAP server URL. Use `ldaps://` for LDAPS or enable `starttls`. |
+| `binddn` | DN Vault uses to bind to the LDAP server and perform searches. |
+| `bindpass` | Password for the bind DN. |
+| `userdn` | Base DN for user searches. |
+| `userattr` | Attribute to match against the login username (for example, `uid`, `sAMAccountName`). |
+| `groupdn` | Base DN for group searches. |
+| `groupattr` | Attribute on group entries that contains the group name. |
+| `groupfilter` | Go template for the LDAP query used to find a user's groups. |
+| `certificate` | PEM-encoded CA certificate to trust for LDAP TLS. |
+| `starttls` | Issue a STARTTLS command after connecting on the plain LDAP port. |
+| `insecure_tls` | Skip TLS certificate verification. Not recommended for production. |
+| `token_policies` | Policies attached to all tokens issued by this method (in addition to group/user mappings). |
+
+### Active Directory example
+
+```bash
+vault write auth/ldap/config \
+  url=ldaps://ad.example.com \
+  binddn="CN=vault-svc,OU=Service Accounts,DC=example,DC=com" \
+  bindpass=vault-bind-password \
+  userdn="OU=Users,DC=example,DC=com" \
+  userattr=sAMAccountName \
+  groupdn="OU=Groups,DC=example,DC=com" \
+  groupattr=cn \
+  groupfilter="(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={{.UserDN}}))"
+```
+
+## Map groups to policies
+
+After successful authentication, Vault looks up the user's LDAP groups and applies the policies configured for each matching group.
+
+Create a group mapping:
+
+```bash
+vault write auth/ldap/groups/ops-team \
+  policies=ops-policy,default
+```
+
+List configured group mappings:
+
+```bash
+vault list auth/ldap/groups
+```
+
+## Map users to policies
+
+You can also map specific users to policies, independently of group membership:
+
+```bash
+vault write auth/ldap/users/alice \
+  policies=admin-policy,default
+```
+
+User-level policy mappings are additive with group-level mappings.
+
+## Log in
+
+```bash
+vault login -method=ldap username=alice
+```
+
+Vault prompts for the password. To pass it non-interactively:
+
+```bash
+vault login -method=ldap username=alice password=secret
+```
+
+Via the API:
+
+```bash
+curl --request POST \
+  --data '{"password": "secret"}' \
+  https://vault.example.com/v1/auth/ldap/login/alice
+```
+
+## Rotate the bind credential
+
+Vault can automatically rotate the `bindpass` it uses to connect to LDAP:
+
+```bash
+vault write -f auth/ldap/config/rotate-root
+```
+
+<Warning>
+  After rotating the bind credential, Vault manages the password. You must not change it manually in the LDAP directory or Vault will lose the ability to authenticate users.
+</Warning>

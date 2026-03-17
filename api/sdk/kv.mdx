@@ -1,0 +1,305 @@
+---
+title: 'KV operations'
+description: 'Reference for KV v1 and KV v2 operations via the Vault Go SDK, including Get, Put, Patch, Delete, Destroy, and metadata methods.'
+keywords: ['vault', 'go', 'sdk', 'kv', 'KVv1', 'KVv2', 'key-value', 'secrets']
+---
+
+The Go SDK provides dedicated clients for the KV v1 and KV v2 secrets engines. Both abstract the underlying HTTP path structure, so you work with secret paths directly.
+
+## KV v1
+
+Access the KV v1 client with `client.KVv1(mountPath)` where `mountPath` is the mount path without a trailing slash (e.g. `"secret"`).
+
+### Get
+
+Returns a secret from the KV v1 secrets engine. Defined in `api/kv_v1.go:17`.
+
+```go
+func (kv *KVv1) Get(ctx context.Context, secretPath string) (*KVSecret, error)
+```
+
+```go
+kv := client.KVv1("secret")
+secret, err := kv.Get(context.Background(), "myapp/database")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(secret.Data["password"])
+```
+
+### Put
+
+Writes or overwrites a secret. If the secret already exists, the entire value is replaced. Defined in `api/kv_v1.go:39`.
+
+```go
+func (kv *KVv1) Put(ctx context.Context, secretPath string, data map[string]interface{}) error
+```
+
+```go
+err := kv.Put(context.Background(), "myapp/database", map[string]interface{}{
+    "username": "dbuser",
+    "password": "s3cr3t",
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+### Delete
+
+Deletes a secret permanently. Defined in `api/kv_v1.go:51`.
+
+```go
+func (kv *KVv1) Delete(ctx context.Context, secretPath string) error
+```
+
+```go
+err := kv.Delete(context.Background(), "myapp/database")
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+---
+
+## KV v2
+
+Access the KV v2 client with `client.KVv2(mountPath)`. KV v2 stores versioned secrets under `<mount>/data/<path>` and metadata under `<mount>/metadata/<path>`. The client handles the path construction automatically.
+
+### Get
+
+Returns the latest version of a secret. If the latest version has been soft-deleted, `Data` is `nil` and `VersionMetadata` contains the deletion time. Defined in `api/kv_v2.go:115`.
+
+```go
+func (kv *KVv2) Get(ctx context.Context, secretPath string) (*KVSecret, error)
+```
+
+```go
+kv := client.KVv2("secret")
+secret, err := kv.Get(context.Background(), "myapp/config")
+if err != nil {
+    log.Fatal(err)
+}
+if secret.Data == nil {
+    fmt.Println("latest version was deleted")
+    return
+}
+fmt.Println(secret.Data["api_key"])
+```
+
+### GetVersion
+
+Returns a specific version of a secret. Defined in `api/kv_v2.go:144`.
+
+```go
+func (kv *KVv2) GetVersion(ctx context.Context, secretPath string, version int) (*KVSecret, error)
+```
+
+```go
+secret, err := kv.GetVersion(context.Background(), "myapp/config", 3)
+```
+
+### GetVersionsAsList
+
+Returns all version metadata sorted by version number. Defined in `api/kv_v2.go:167`.
+
+```go
+func (kv *KVv2) GetVersionsAsList(ctx context.Context, secretPath string) ([]KVVersionMetadata, error)
+```
+
+```go
+versions, err := kv.GetVersionsAsList(context.Background(), "myapp/config")
+for _, v := range versions {
+    fmt.Printf("v%d: created=%s destroyed=%v\n",
+        v.Version, v.CreatedTime, v.Destroyed)
+}
+```
+
+### GetMetadata
+
+Returns the full metadata for a secret, including all versions. Defined in `api/kv_v2.go:194`.
+
+```go
+func (kv *KVv2) GetMetadata(ctx context.Context, secretPath string) (*KVMetadata, error)
+```
+
+```go
+md, err := kv.GetMetadata(context.Background(), "myapp/config")
+fmt.Println("Max versions:", md.MaxVersions)
+fmt.Println("Current version:", md.CurrentVersion)
+```
+
+### Put
+
+Creates a new version of a secret. Previous versions are preserved and accessible via `GetVersion`. Defined in `api/kv_v2.go:219`.
+
+```go
+func (kv *KVv2) Put(ctx context.Context, secretPath string, data map[string]interface{}, opts ...KVOption) (*KVSecret, error)
+```
+
+```go
+// Basic write
+secret, err := kv.Put(context.Background(), "myapp/config", map[string]interface{}{
+    "api_key": "new-key-value",
+})
+
+// Check-and-set: only write if current version is 4
+secret, err = kv.Put(
+    context.Background(),
+    "myapp/config",
+    map[string]interface{}{"api_key": "another-key"},
+    vault.WithCheckAndSet(4),
+)
+```
+
+The `WithCheckAndSet(0)` option allows the write only if the key does not already exist.
+
+### Patch
+
+Additively updates a secret without overwriting the entire value. Only the keys you provide are changed. Defined in `api/kv_v2.go:304`.
+
+```go
+func (kv *KVv2) Patch(ctx context.Context, secretPath string, newData map[string]interface{}, opts ...KVOption) (*KVSecret, error)
+```
+
+```go
+// Update only the api_key field; other fields remain unchanged
+secret, err := kv.Patch(context.Background(), "myapp/config", map[string]interface{}{
+    "api_key": "updated-key",
+})
+```
+
+By default, `Patch` uses an HTTP `PATCH` request (`merge` method). For older Vault servers (pre-1.9.0), use the `rw` method:
+
+```go
+secret, err := kv.Patch(
+    context.Background(),
+    "myapp/config",
+    map[string]interface{}{"api_key": "updated-key"},
+    vault.WithMergeMethod("rw"),
+)
+```
+
+### Delete
+
+Soft-deletes the latest version of a secret. The data is removed but the metadata is preserved. The version can be undeleted. Defined in `api/kv_v2.go:363`.
+
+```go
+func (kv *KVv2) Delete(ctx context.Context, secretPath string) error
+```
+
+### DeleteVersions
+
+Soft-deletes specific versions of a secret. Defined in `api/kv_v2.go:376`.
+
+```go
+func (kv *KVv2) DeleteVersions(ctx context.Context, secretPath string, versions []int) error
+```
+
+```go
+err := kv.DeleteVersions(context.Background(), "myapp/config", []int{1, 2, 3})
+```
+
+### Undelete
+
+Restores one or more soft-deleted versions. Defined in `api/kv_v2.go:416`.
+
+```go
+func (kv *KVv2) Undelete(ctx context.Context, secretPath string, versions []int) error
+```
+
+```go
+err := kv.Undelete(context.Background(), "myapp/config", []int{3})
+```
+
+### Destroy
+
+Permanently deletes the data for the specified versions. The metadata entry remains but the data is unrecoverable. Defined in `api/kv_v2.go:436`.
+
+```go
+func (kv *KVv2) Destroy(ctx context.Context, secretPath string, versions []int) error
+```
+
+```go
+err := kv.Destroy(context.Background(), "myapp/config", []int{1, 2})
+```
+
+### DeleteMetadata
+
+Permanently deletes all versions and metadata for a secret path. Defined in `api/kv_v2.go:401`.
+
+```go
+func (kv *KVv2) DeleteMetadata(ctx context.Context, secretPath string) error
+```
+
+### PutMetadata and PatchMetadata
+
+Manage the metadata configuration for a secret:
+
+```go
+func (kv *KVv2) PutMetadata(ctx context.Context, secretPath string, metadata KVMetadataPutInput) error
+func (kv *KVv2) PatchMetadata(ctx context.Context, secretPath string, metadata KVMetadataPatchInput) error
+```
+
+```go
+// Set max versions and enable check-and-set requirement
+err := kv.PutMetadata(context.Background(), "myapp/config", vault.KVMetadataPutInput{
+    MaxVersions: 10,
+    CASRequired: true,
+})
+```
+
+`PutMetadata` replaces all metadata fields; use `PatchMetadata` to update only specific fields.
+
+### Rollback
+
+Restores a previous non-deleted version as the new current version. Defined in `api/kv_v2.go:454`.
+
+```go
+func (kv *KVv2) Rollback(ctx context.Context, secretPath string, toVersion int) (*KVSecret, error)
+```
+
+```go
+secret, err := kv.Rollback(context.Background(), "myapp/config", 3)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+---
+
+## KVSecret and KVVersionMetadata
+
+```go
+type KVSecret struct {
+    Data            map[string]interface{}
+    VersionMetadata *KVVersionMetadata
+    CustomMetadata  map[string]interface{}
+    Raw             *Secret
+}
+
+type KVVersionMetadata struct {
+    Version      int
+    CreatedTime  time.Time
+    DeletionTime time.Time
+    Destroyed    bool
+}
+```
+
+<ResponseField name="Data" type="map[string]interface{}">
+  The secret's key-value data. `nil` when the version has been deleted.
+</ResponseField>
+
+<ResponseField name="VersionMetadata" type="object">
+  Metadata for the specific version that was read.
+  <Expandable title="properties">
+    <ResponseField name="Version" type="integer">Version number.</ResponseField>
+    <ResponseField name="CreatedTime" type="time.Time">When this version was created.</ResponseField>
+    <ResponseField name="DeletionTime" type="time.Time">When this version was deleted. Zero value if not deleted.</ResponseField>
+    <ResponseField name="Destroyed" type="boolean">Whether this version has been permanently destroyed.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="CustomMetadata" type="map[string]interface{}">
+  User-defined metadata attached to the secret.
+</ResponseField>

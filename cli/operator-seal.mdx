@@ -1,0 +1,62 @@
+---
+title: 'vault operator seal'
+description: 'Seal the Vault server. Sealing causes Vault to stop responding to requests until it is unsealed again.'
+keywords: ['vault', 'operator', 'seal', 'shutdown']
+---
+
+## Usage
+
+```bash
+vault operator seal [options]
+```
+
+## Description
+
+Seals the Vault server. When sealed, Vault discards its in-memory root key, making the encrypted data physically inaccessible. Vault stops responding to all requests.
+
+If an unseal operation is in progress when you seal the server, the unseal process is reset. Users must re-enter their key shares from scratch.
+
+This command does nothing if Vault is already sealed.
+
+<Note>
+  After sealing, you must unseal Vault again before it can serve requests. See `vault operator unseal`.
+</Note>
+
+## Flags
+
+This command only accepts the [global HTTP flags](/cli/overview#global-flags). There are no command-specific flags.
+
+## Examples
+
+```bash
+vault operator seal
+# Success! Vault is sealed.
+```
+
+### Check status after sealing
+
+```bash
+vault status
+# Key                Value
+# ---                -----
+# Seal Type          shamir
+# Initialized        true
+# Sealed             true
+# Total Shares       5
+# Threshold          3
+# Unseal Progress    0/3
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault operator unseal" href="/cli/operator-unseal" icon="lock-open">
+    Unseal Vault after sealing or restart
+  </Card>
+  <Card title="vault operator init" href="/cli/operator-init" icon="play">
+    Initialize a new Vault cluster
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check seal and HA status
+  </Card>
+</CardGroup>

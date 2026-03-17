@@ -1,0 +1,83 @@
+---
+title: 'vault operator'
+description: 'Operator command group for initializing, sealing, unsealing, and managing Vault clusters.'
+keywords: ['vault', 'operator', 'init', 'seal', 'unseal', 'raft']
+---
+
+The `vault operator` commands are administrative commands used to manage the lifecycle and state of a Vault cluster. Most operators will only need these commands during initial setup or recovery scenarios.
+
+## Subcommands
+
+<CardGroup cols={2}>
+  <Card title="vault operator init" href="/cli/operator-init" icon="play">
+    Initialize a new Vault server or cluster. Generates unseal keys and the initial root token.
+  </Card>
+  <Card title="vault operator unseal" href="/cli/operator-unseal" icon="lock-open">
+    Provide a key share to unseal a Vault server.
+  </Card>
+  <Card title="vault operator seal" href="/cli/operator-seal" icon="lock">
+    Seal the Vault server, causing it to stop responding to requests.
+  </Card>
+  <Card title="vault operator raft" href="/cli/operator-raft" icon="server">
+    Manage nodes in the integrated Raft storage cluster.
+  </Card>
+</CardGroup>
+
+## Additional operator commands
+
+The following operator commands are available but not covered on dedicated pages in this reference:
+
+| Command | Description |
+|---|---|
+| `vault operator key-status` | Provides information about the active encryption key |
+| `vault operator rekey` | Regenerates the unseal keys |
+| `vault operator rotate` | Rotates the underlying encryption key |
+| `vault operator generate-root` | Generates a new root token |
+| `vault operator migrate` | Migrates Vault storage to a new backend |
+| `vault operator members` | List active cluster members |
+| `vault operator step-down` | Force the active node to step down from active duty |
+| `vault operator diagnose` | Run a diagnostic check against a Vault configuration |
+
+## Vault lifecycle
+
+<Steps>
+  <Step title="Initialize the cluster">
+    Run `vault operator init` once to bootstrap the storage backend and generate unseal keys and a root token.
+
+    ```bash
+    vault operator init -key-shares=5 -key-threshold=3
+    ```
+  </Step>
+  <Step title="Unseal each server">
+    After every restart, provide at least the threshold number of key shares to unseal.
+
+    ```bash
+    vault operator unseal <key-share>
+    ```
+  </Step>
+  <Step title="Authenticate with the root token">
+    Use the initial root token to configure auth methods, policies, and secrets engines. Revoke the root token when setup is complete.
+
+    ```bash
+    export VAULT_TOKEN="<initial-root-token>"
+    ```
+  </Step>
+  <Step title="Seal when needed">
+    Seal the server to protect data when the server needs to be taken offline or during an emergency.
+
+    ```bash
+    vault operator seal
+    ```
+  </Step>
+</Steps>
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault server" href="/cli/server" icon="server">
+    Start a Vault server
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check seal and HA status
+  </Card>
+</CardGroup>

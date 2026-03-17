@@ -1,0 +1,141 @@
+---
+title: 'Replication (Enterprise)'
+description: 'Overview of Vault Enterprise performance replication and disaster recovery replication.'
+keywords: ['replication', 'performance replication', 'DR replication', 'enterprise', 'primary', 'secondary']
+---
+
+# Replication (Enterprise)
+
+<Warning>
+Replication is a **Vault Enterprise** feature. It is not available in the open-source Community Edition. Attempting to enable replication on a non-Enterprise build returns an error.
+</Warning>
+
+Vault Enterprise supports two distinct replication modes that address different operational needs:
+
+<CardGroup cols={2}>
+  <Card title="Performance replication" icon="bolt">
+    Scales read workloads across multiple clusters. Secondaries serve read requests locally, reducing load on the primary.
+  </Card>
+  <Card title="DR replication" icon="shield">
+    Provides a warm standby cluster for disaster recovery. The DR secondary does not serve client requests but is ready to take over if the primary fails.
+  </Card>
+</CardGroup>
+
+## Performance replication
+
+In performance replication, a **primary cluster** replicates its policies, secrets engine mounts, auth method mounts, and token information to one or more **secondary clusters**. Each secondary:
+
+- Can serve read requests independently from its own storage.
+- Forwards write requests to the primary cluster.
+- Maintains its own local token store for tokens generated on that cluster.
+- Does not hold a copy of the raw secret data — secrets are fetched from the primary when needed (except where local mounts are configured).
+
+Performance replication reduces latency for globally distributed clients by allowing them to authenticate and read secrets from a nearby secondary rather than routing all traffic to a single primary region.
+
+## DR replication
+
+In DR replication, the **DR secondary** receives a continuous stream of all data from the primary. The DR secondary:
+
+- Does not serve any client requests while in DR secondary mode.
+- Responds to `/v1/sys/health` with HTTP `472` to signal its DR secondary status.
+- Can be promoted to primary if the original primary becomes unavailable.
+
+DR replication is designed for regional failover scenarios where you need a complete, up-to-date copy of all Vault data in a second data center.
+
+## Primary and secondary clusters
+
+Each replication relationship has one **primary** and one or more **secondaries**:
+
+| Role | Description |
+|------|-------------|
+| Primary | The source of truth. Replicates changes to all secondaries. |
+| Secondary | Receives replicated data from the primary. For DR secondaries, this is all data. For performance secondaries, this is configuration (mounts, policies, tokens). |
+
+A cluster can be a primary for performance replication and simultaneously a secondary for DR replication.
+
+## Setting up replication (conceptual overview)
+
+The steps below describe the general process. Exact CLI commands require an Enterprise build.
+
+<Steps>
+  <Step title="Enable replication on the primary">
+    On the primary cluster, enable the desired replication mode:
+    ```bash
+    # Performance replication
+    vault write -f sys/replication/performance/primary/enable
+
+    # DR replication
+    vault write -f sys/replication/dr/primary/enable
+    ```
+  </Step>
+
+  <Step title="Generate a secondary token">
+    Generate a one-time token that the secondary uses to connect to the primary:
+    ```bash
+    vault write sys/replication/performance/primary/secondary-token id=secondary-us-west
+    ```
+    This returns a wrapped token containing the primary's connection details.
+  </Step>
+
+  <Step title="Enable the secondary">
+    On the secondary cluster, use the token to activate replication:
+    ```bash
+    vault write sys/replication/performance/secondary/enable token=<wrapped-token>
+    ```
+    The secondary connects to the primary, downloads the current state, and begins replication.
+  </Step>
+
+  <Step title="Verify replication status">
+    Check replication health on both clusters:
+    ```bash
+    vault read sys/replication/status
+    ```
+  </Step>
+</Steps>
+
+## Mount filter
+
+By default, performance replication replicates all secret engine and auth method mounts to every secondary. **Mount filters** let you restrict which mounts are replicated to a given secondary, allowing data isolation between regions or tenants.
+
+```bash
+# Allow only specific mounts to replicate to this secondary
+vault write sys/replication/performance/primary/mount-filter/secondary-us-west \
+  mode=allow \
+  paths=secret/,auth/approle/
+```
+
+| Mode | Behavior |
+|------|----------|
+| `allow` | Only the listed paths are replicated to this secondary. |
+| `deny` | All paths except the listed ones are replicated. |
+
+Mount filters apply at the path prefix level and affect both writes going to the primary and reads served from the secondary.
+
+## Promoting a DR secondary
+
+If the primary cluster is unavailable and cannot be recovered, you can promote the DR secondary to become the new primary:
+
+```bash
+# On the DR secondary cluster (requires DR operation token)
+vault operator generate-root -dr-token
+vault write sys/replication/dr/secondary/promote dr_operation_token=<token>
+```
+
+After promotion, update DNS and client configurations to point to the new primary.
+
+## Key considerations
+
+<AccordionGroup>
+  <Accordion title="Token compatibility">
+    Tokens created on a performance secondary are not valid on the primary or other secondaries unless token forwarding is configured. Tokens created on the primary are valid cluster-wide.
+  </Accordion>
+  <Accordion title="Seal configuration must match">
+    The primary and all secondaries must use the same seal type. You cannot replicate between a Shamir-sealed primary and an auto-unseal secondary without performing a seal migration first.
+  </Accordion>
+  <Accordion title="Storage requirements">
+    Vault Enterprise replication supports Raft integrated storage and Consul. For production deployments, Raft integrated storage is recommended.
+  </Accordion>
+  <Accordion title="Network requirements">
+    Primaries and secondaries communicate over HTTPS on port `8200` (API) and port `8201` (cluster). Ensure firewall rules allow this traffic between all cluster nodes in both directions.
+  </Accordion>
+</AccordionGroup>

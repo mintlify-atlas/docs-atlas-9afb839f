@@ -1,0 +1,159 @@
+---
+title: '/sys/init'
+description: 'API reference for the /sys/init endpoint to check initialization status and initialize a new Vault instance.'
+keywords: ['vault', 'sys/init', 'initialize', 'unseal keys', 'root token']
+---
+
+The `/sys/init` endpoint initializes a new Vault instance. Initialization generates the unseal keys and root token. It can only be called once — subsequent calls return an error.
+
+## Check initialization status
+
+Returns whether Vault has been initialized.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/init`
+
+<Note>
+This endpoint does not require authentication.
+</Note>
+
+<CodeGroup>
+```bash curl
+curl http://127.0.0.1:8200/v1/sys/init
+```
+
+```go Go SDK
+initStatus, err := client.Sys().InitStatus()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Initialized: %v\n", initStatus)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "initialized": false
+}
+```
+
+<ResponseField name="initialized" type="boolean">
+  Whether Vault has been initialized.
+</ResponseField>
+
+## Initialize Vault
+
+Initializes a new Vault instance, generating unseal keys and a root token.
+
+**Method:** `PUT` or `POST`  
+**Path:** `/v1/sys/init`
+
+<Warning>
+The root token and unseal keys are returned **only once** in this response. Store them securely. Vault cannot recover them.
+</Warning>
+
+### Request body
+
+When using Shamir secret sharing (the default), provide `secret_shares` and `secret_threshold`.
+
+When using auto-unseal (HSM, cloud KMS, etc.), provide `recovery_shares` and `recovery_threshold` instead.
+
+<ParamField body="secret_shares" type="integer">
+  Number of unseal key shares to generate. Not applicable when using auto-unseal.
+</ParamField>
+
+<ParamField body="secret_threshold" type="integer">
+  Number of key shares required to reconstruct the root key and unseal Vault. Must be less than or equal to `secret_shares`.
+</ParamField>
+
+<ParamField body="stored_shares" type="integer">
+  Number of shares to store in the HSM or cloud KMS for auto-unseal.
+</ParamField>
+
+<ParamField body="pgp_keys" type="string[]">
+  Optional list of Base64-encoded PGP public keys to encrypt the unseal key shares.
+</ParamField>
+
+<ParamField body="recovery_shares" type="integer">
+  Number of recovery key shares to generate. Used with auto-unseal only.
+</ParamField>
+
+<ParamField body="recovery_threshold" type="integer">
+  Number of recovery key shares required to regenerate the root key.
+</ParamField>
+
+<ParamField body="recovery_pgp_keys" type="string[]">
+  PGP keys to encrypt recovery key shares.
+</ParamField>
+
+<ParamField body="root_token_pgp_key" type="string">
+  Base64-encoded PGP public key to encrypt the initial root token.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --request PUT \
+  --data '{
+    "secret_shares": 5,
+    "secret_threshold": 3
+  }' \
+  http://127.0.0.1:8200/v1/sys/init
+```
+
+```go Go SDK
+resp, err := client.Sys().Init(&api.InitRequest{
+    SecretShares:    5,
+    SecretThreshold: 3,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("Root token:", resp.RootToken)
+fmt.Println("Unseal keys:", resp.Keys)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "keys": [
+    "aabbcc...",
+    "ddeeff...",
+    "112233...",
+    "445566...",
+    "778899..."
+  ],
+  "keys_base64": [
+    "qrvM...",
+    "3e7v...",
+    "ES4z...",
+    "RF5m...",
+    "d4iZ..."
+  ],
+  "root_token": "hvs.XXXXXXXXXXXXXXXXXXXXXXXX"
+}
+```
+
+<ResponseField name="keys" type="string[]">
+  Hex-encoded unseal key shares.
+</ResponseField>
+
+<ResponseField name="keys_base64" type="string[]">
+  Base64-encoded unseal key shares.
+</ResponseField>
+
+<ResponseField name="recovery_keys" type="string[]">
+  Hex-encoded recovery key shares. Present only when using auto-unseal.
+</ResponseField>
+
+<ResponseField name="recovery_keys_base64" type="string[]">
+  Base64-encoded recovery key shares. Present only when using auto-unseal.
+</ResponseField>
+
+<ResponseField name="root_token" type="string">
+  The initial root token. Store this securely.
+</ResponseField>

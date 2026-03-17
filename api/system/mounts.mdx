@@ -1,0 +1,253 @@
+---
+title: '/sys/mounts'
+description: 'API reference for /sys/mounts endpoints to list, enable, tune, and disable secrets engine mounts.'
+keywords: ['vault', 'sys/mounts', 'secrets engine', 'mount', 'unmount']
+---
+
+The `/sys/mounts` endpoints manage secrets engine mounts. You can enable, configure, and disable secrets engines at any path.
+
+## List mounts
+
+Returns all enabled secrets engine mounts.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/mounts`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/mounts
+```
+
+```go Go SDK
+mounts, err := client.Sys().ListMounts()
+if err != nil {
+    log.Fatal(err)
+}
+for path, mount := range mounts {
+    fmt.Printf("%s -> %s\n", path, mount.Type)
+}
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "secret/": {
+    "accessor": "kv_abc12345",
+    "config": {
+      "default_lease_ttl": 0,
+      "max_lease_ttl": 0,
+      "force_no_cache": false
+    },
+    "description": "",
+    "local": false,
+    "options": { "version": "2" },
+    "seal_wrap": false,
+    "type": "kv"
+  }
+}
+```
+
+## Read a mount
+
+Returns the configuration of a single secrets engine mount.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/mounts/:path`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/mounts/secret
+```
+
+```go Go SDK
+mount, err := client.Sys().GetMount("secret/")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(mount.Type)
+```
+</CodeGroup>
+
+## Enable a secrets engine
+
+Mounts a new secrets engine at the given path.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/mounts/:path`
+
+### Request body
+
+<ParamField body="type" type="string" required>
+  The type of secrets engine (e.g. `kv`, `pki`, `database`, `aws`).
+</ParamField>
+
+<ParamField body="description" type="string">
+  Human-readable description.
+</ParamField>
+
+<ParamField body="config" type="object">
+  Mount configuration.
+  <Expandable title="config properties">
+    <ParamField body="config.default_lease_ttl" type="string">Default TTL for secrets issued by this engine.</ParamField>
+    <ParamField body="config.max_lease_ttl" type="string">Maximum TTL for secrets.</ParamField>
+    <ParamField body="config.force_no_cache" type="boolean">Disable caching.</ParamField>
+    <ParamField body="config.audit_non_hmac_request_keys" type="string[]">Request fields to log in plaintext in the audit log.</ParamField>
+    <ParamField body="config.audit_non_hmac_response_keys" type="string[]">Response fields to log in plaintext in the audit log.</ParamField>
+    <ParamField body="config.listing_visibility" type="string">Show this mount to unauthenticated users when set to `unauth`.</ParamField>
+    <ParamField body="config.passthrough_request_headers" type="string[]">Request headers to pass through to the backend.</ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="options" type="object">
+  Engine-specific options as a string-to-string map. For KV v2 use `{"version": "2"}`.
+</ParamField>
+
+<ParamField body="local" type="boolean" default="false">
+  Mark this mount as local (not replicated to performance secondaries).
+</ParamField>
+
+<ParamField body="seal_wrap" type="boolean" default="false">
+  Encrypt mount configuration with the active seal.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{
+    "type": "kv",
+    "options": {"version": "2"},
+    "description": "Application secrets"
+  }' \
+  http://127.0.0.1:8200/v1/sys/mounts/myapp
+```
+
+```go Go SDK
+err := client.Sys().Mount("myapp/", &api.MountInput{
+    Type:        "kv",
+    Description: "Application secrets",
+    Options:     map[string]string{"version": "2"},
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Tune a mount
+
+Updates the configuration of an existing mount.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/mounts/:path/tune`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{"default_lease_ttl": "1h", "max_lease_ttl": "24h"}' \
+  http://127.0.0.1:8200/v1/sys/mounts/myapp/tune
+```
+
+```go Go SDK
+maxTTL := "24h"
+defaultTTL := "1h"
+err := client.Sys().TuneMountAllowNil("myapp/", api.TuneMountConfigInput{
+    DefaultLeaseTTL: &defaultTTL,
+    MaxLeaseTTL:     &maxTTL,
+})
+```
+</CodeGroup>
+
+## Read mount tune configuration
+
+**Method:** `GET`  
+**Path:** `/v1/sys/mounts/:path/tune`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/mounts/myapp/tune
+```
+
+```go Go SDK
+cfg, err := client.Sys().MountConfig("myapp/")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(cfg.DefaultLeaseTTL)
+```
+</CodeGroup>
+
+## Disable a secrets engine
+
+Unmounts the secrets engine at the given path. All secrets and leases associated with this mount are revoked.
+
+**Method:** `DELETE`  
+**Path:** `/v1/sys/mounts/:path`
+
+<Warning>
+Disabling a secrets engine revokes all associated leases immediately.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request DELETE \
+  http://127.0.0.1:8200/v1/sys/mounts/myapp
+```
+
+```go Go SDK
+err := client.Sys().Unmount("myapp/")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Move a mount
+
+Moves a mount from one path to another without interrupting its operation.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/remount`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{"from": "secret", "to": "kv"}' \
+  http://127.0.0.1:8200/v1/sys/remount
+```
+
+```go Go SDK
+err := client.Sys().Remount("secret", "kv")
+```
+</CodeGroup>
+
+## Response fields
+
+<ResponseField name="type" type="string">Secrets engine type.</ResponseField>
+<ResponseField name="description" type="string">Human-readable description.</ResponseField>
+<ResponseField name="accessor" type="string">Mount accessor identifier.</ResponseField>
+<ResponseField name="uuid" type="string">Unique mount identifier.</ResponseField>
+<ResponseField name="options" type="object">Engine-specific options.</ResponseField>
+<ResponseField name="local" type="boolean">Whether the mount is local only.</ResponseField>
+<ResponseField name="seal_wrap" type="boolean">Whether seal wrapping is enabled.</ResponseField>
+<ResponseField name="running_plugin_version" type="string">Version of the currently running plugin.</ResponseField>
+<ResponseField name="deprecation_status" type="string">Deprecation status of the plugin, if applicable.</ResponseField>

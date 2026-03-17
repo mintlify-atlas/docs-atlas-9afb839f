@@ -1,0 +1,115 @@
+---
+title: 'vault login'
+description: 'Authenticate to Vault using any enabled auth method. A successful authentication stores a token for future requests.'
+keywords: ['vault', 'login', 'authenticate', 'token', 'auth method']
+---
+
+## Usage
+
+```bash
+vault login [options] [AUTH K=V...]
+```
+
+## Description
+
+Authenticates users or machines to Vault using the provided arguments. A successful authentication produces a Vault token — conceptually similar to a session token on a website. By default, the token is cached on the local machine for future requests at `~/.vault-token`.
+
+The default auth method is `token`. If no token is supplied via the CLI, Vault prompts for input. Pass `-` to read the token from stdin.
+
+The `-method` flag selects the auth method type. Use `vault auth list` to see enabled auth methods and `vault auth help TYPE` to see configuration parameters for a specific method.
+
+<Note>
+  If `VAULT_TOKEN` is set in your environment, it takes precedence over the stored token after a successful login. The CLI prints a warning when this variable is set.
+</Note>
+
+## Flags
+
+<ParamField name="-method" type="string" default="token">
+  Type of authentication to use, such as `userpass` or `ldap`. This corresponds to the TYPE, not the enabled path. Use `-path` to specify the mount path.
+</ParamField>
+
+<ParamField name="-path" type="string">
+  Remote path in Vault where the auth method is enabled. Defaults to the TYPE of method (e.g. `userpass` → `userpass/`).
+</ParamField>
+
+<ParamField name="-no-store" type="boolean" default="false">
+  Do not persist the token to the token helper after authentication. The token is only printed to stdout.
+</ParamField>
+
+<ParamField name="-no-print" type="boolean" default="false">
+  Do not display the token. The token is still stored to the configured token helper.
+</ParamField>
+
+<ParamField name="-token-only" type="boolean" default="false">
+  Output only the token with no verification. Shortcut for `-field=token -no-store`. Overrides `-no-store` and `-field` if those flags are also set.
+</ParamField>
+
+This command also accepts `-field` and `-format` output flags. See [global flags](/cli/overview#global-flags).
+
+## Examples
+
+<Steps>
+  <Step title="Login with a token">
+    ```bash
+    vault login
+    # Token (will be hidden): hvs.CAESIO...
+    ```
+
+    Or pass the token directly:
+
+    ```bash
+    vault login hvs.CAESIO...
+    ```
+  </Step>
+  <Step title="Login with userpass auth">
+    ```bash
+    vault login -method=userpass username=my-username
+    # Password (will be hidden):
+    #
+    # Success! You are now authenticated. The token information displayed
+    # below is already stored in the token helper.
+    #
+    # Key                    Value
+    # ---                    -----
+    # token                  hvs.CAES...
+    # token_accessor         abc123...
+    # token_duration         768h
+    # token_renewable        true
+    # token_policies         ["default" "my-policy"]
+    ```
+  </Step>
+  <Step title="Login with GitHub auth">
+    ```bash
+    vault login -method=github token=ghp_...
+    ```
+  </Step>
+  <Step title="Login with a non-default mount path">
+    ```bash
+    vault login -method=github -path=github-prod
+    ```
+  </Step>
+  <Step title="Get only the token value">
+    ```bash
+    TOKEN=$(vault login -token-only -method=userpass username=my-username)
+    ```
+  </Step>
+  <Step title="Login without storing the token">
+    ```bash
+    vault login -no-store -method=userpass username=my-username
+    ```
+  </Step>
+</Steps>
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault auth" href="/cli/auth" icon="shield">
+    Manage auth methods
+  </Card>
+  <Card title="vault token" href="/cli/token" icon="key">
+    Create and manage tokens
+  </Card>
+  <Card title="CLI overview" href="/cli/overview" icon="terminal">
+    Global flags and environment variables
+  </Card>
+</CardGroup>

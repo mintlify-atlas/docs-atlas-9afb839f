@@ -1,0 +1,95 @@
+---
+title: 'vault operator unseal'
+description: 'Provide a key share to unseal a sealed Vault server. Run this command once per key share until the threshold is met.'
+keywords: ['vault', 'operator', 'unseal', 'key share', 'seal']
+---
+
+## Usage
+
+```bash
+vault operator unseal [options] [KEY]
+```
+
+## Description
+
+Provides a portion of the root key (an unseal key) to unseal a Vault server. Vault starts in a sealed state after initialization or restart. It cannot serve requests until it is unsealed.
+
+You must run this command at least `key-threshold` times with different key shares. Each invocation moves the progress counter forward. When the threshold is met, Vault is unsealed and begins serving requests.
+
+<Note>
+  The unseal process is cumulative across separate invocations and even separate callers. You do not need to provide all keys from the same terminal session.
+</Note>
+
+<Warning>
+  Providing the KEY as a command-line argument is not recommended because it will appear in your shell history. Run the command without arguments to be prompted securely.
+</Warning>
+
+## Flags
+
+<ParamField name="-reset" type="boolean" default="false">
+  Discard any previously entered key shares and reset the unseal progress counter to zero.
+</ParamField>
+
+<ParamField name="-migrate" type="boolean" default="false">
+  Indicate that this key share is being provided as part of a seal migration process.
+</ParamField>
+
+## Examples
+
+<Steps>
+  <Step title="Unseal interactively (recommended)">
+    ```bash
+    vault operator unseal
+    # Unseal Key (will be hidden):
+    #
+    # Key                Value
+    # ---                -----
+    # Seal Type          shamir
+    # Initialized        true
+    # Sealed             true
+    # Total Shares       5
+    # Threshold          3
+    # Unseal Progress    1/3
+    # Unseal Nonce       abc123...
+    # Version            1.18.0
+    # Storage Type       raft
+    ```
+  </Step>
+  <Step title="Unseal with remaining key shares">
+    Repeat the command with each key share until the threshold is met:
+
+    ```bash
+    vault operator unseal
+    # Unseal Progress    2/3
+
+    vault operator unseal
+    # Sealed             false
+    # Unseal Progress    n/a
+    ```
+  </Step>
+  <Step title="Reset unseal progress">
+    ```bash
+    vault operator unseal -reset
+    # Unseal Progress    0/3
+    ```
+  </Step>
+  <Step title="Unseal non-interactively (not recommended)">
+    ```bash
+    vault operator unseal IXyR0OJnSFobekZMMCKCoVEpT7wI6l+USMzE3IcyDyo=
+    ```
+  </Step>
+</Steps>
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault operator seal" href="/cli/operator-seal" icon="lock">
+    Seal the Vault server
+  </Card>
+  <Card title="vault operator init" href="/cli/operator-init" icon="play">
+    Initialize a new Vault cluster
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check seal and HA status
+  </Card>
+</CardGroup>

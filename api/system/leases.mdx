@@ -1,0 +1,223 @@
+---
+title: '/sys/leases'
+description: 'API reference for /sys/leases endpoints to look up, renew, revoke, and tidy leases.'
+keywords: ['vault', 'sys/leases', 'lease', 'renew', 'revoke', 'tidy']
+---
+
+Leases track the lifecycle of dynamic secrets and authentication tokens. Every dynamic secret and auth token in Vault has an associated lease that defines its TTL.
+
+## Look up a lease
+
+Returns information about an existing lease.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/leases/lookup`
+
+### Request body
+
+<ParamField body="lease_id" type="string" required>
+  The lease ID to look up.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{"lease_id": "database/creds/my-role/abcdef..."}' \
+  http://127.0.0.1:8200/v1/sys/leases/lookup
+```
+
+```go Go SDK
+secret, err := client.Sys().Lookup("database/creds/my-role/abcdef...")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(secret.Data)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "id": "database/creds/my-role/abcdef...",
+    "issue_time": "2024-01-01T00:00:00Z",
+    "expire_time": "2024-01-01T01:00:00Z",
+    "last_renewal": null,
+    "renewable": true,
+    "ttl": 3599
+  }
+}
+```
+
+<ResponseField name="id" type="string">The lease ID.</ResponseField>
+<ResponseField name="issue_time" type="string">RFC3339 timestamp when the lease was created.</ResponseField>
+<ResponseField name="expire_time" type="string">RFC3339 timestamp when the lease expires.</ResponseField>
+<ResponseField name="last_renewal" type="string">RFC3339 timestamp of the last renewal, or null.</ResponseField>
+<ResponseField name="renewable" type="boolean">Whether the lease can be renewed.</ResponseField>
+<ResponseField name="ttl" type="integer">Remaining TTL in seconds.</ResponseField>
+
+## Renew a lease
+
+Renews a lease, extending its TTL. The actual TTL granted is subject to the mount's maximum TTL.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/leases/renew`
+
+### Request body
+
+<ParamField body="lease_id" type="string" required>
+  The lease ID to renew.
+</ParamField>
+
+<ParamField body="increment" type="integer">
+  Requested TTL extension in seconds. The server may grant a shorter extension based on configured limits.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{
+    "lease_id": "database/creds/my-role/abcdef...",
+    "increment": 3600
+  }' \
+  http://127.0.0.1:8200/v1/sys/leases/renew
+```
+
+```go Go SDK
+secret, err := client.Sys().Renew("database/creds/my-role/abcdef...", 3600)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("New TTL:", secret.LeaseDuration)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "lease_id": "database/creds/my-role/abcdef...",
+  "renewable": true,
+  "lease_duration": 3600
+}
+```
+
+## Revoke a lease
+
+Revokes a lease immediately, destroying any associated dynamic credentials.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/leases/revoke`
+
+### Request body
+
+<ParamField body="lease_id" type="string" required>
+  The lease ID to revoke.
+</ParamField>
+
+<ParamField body="sync" type="boolean" default="false">
+  If `true`, the request will wait for the revocation to complete before returning.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{"lease_id": "database/creds/my-role/abcdef..."}' \
+  http://127.0.0.1:8200/v1/sys/leases/revoke
+```
+
+```go Go SDK
+err := client.Sys().Revoke("database/creds/my-role/abcdef...")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Revoke all leases with a prefix
+
+Revokes all leases that match a given prefix. Useful for revoking all credentials issued by a specific backend role.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/leases/revoke-prefix/:prefix`
+
+<Warning>
+This operation revokes all matching leases immediately. Use with care in production.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  http://127.0.0.1:8200/v1/sys/leases/revoke-prefix/database/creds/my-role
+```
+
+```go Go SDK
+err := client.Sys().RevokePrefix("database/creds/my-role")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+## Force-revoke all leases with a prefix
+
+Force-revokes all leases with a prefix, ignoring any errors from the backend. Use this when the normal revocation path is failing.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/leases/revoke-force/:prefix`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  http://127.0.0.1:8200/v1/sys/leases/revoke-force/database/creds/my-role
+```
+
+```go Go SDK
+err := client.Sys().RevokeForce("database/creds/my-role")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+## Tidy leases
+
+Cleans up leaked lease entries in storage. Run this if you suspect Vault's lease store has stale entries from a previous failure or crash.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/leases/tidy`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  http://127.0.0.1:8200/v1/sys/leases/tidy
+```
+
+```go Go SDK
+_, err := client.Logical().Write("sys/leases/tidy", nil)
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+<Note>
+Tidy runs asynchronously. Check the Vault server logs for progress.
+</Note>

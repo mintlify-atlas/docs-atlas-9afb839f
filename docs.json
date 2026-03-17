@@ -1,122 +1,202 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "HashiCorp Vault",
+  "theme": "aspen",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#040404",
+    "light": "#7b46d6",
+    "dark": "#040404"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/fc2dfcfa-ecc2-419a-9450-e6ff0c624ca7.svg",
+  "logo": {
+    "light": "https://media.brand.dev/c0e3d4ff-bfbb-416c-ab8e-a654c3c04103.svg",
+    "dark": "https://media.brand.dev/c0e3d4ff-bfbb-416c-ab8e-a654c3c04103.svg"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/hashicorp/vault"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/hashicorp/vault"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "concepts"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Installation & Setup",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "installation/overview",
+              "installation/docker",
+              "installation/configuration"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Auth Methods",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "auth/overview",
+              "auth/token",
+              "auth/userpass",
+              "auth/approle",
+              "auth/aws",
+              "auth/kubernetes",
+              "auth/ldap",
+              "auth/github",
+              "auth/cert",
+              "auth/oidc"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Secrets Engines",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "secrets/overview",
+              "secrets/kv",
+              "secrets/database",
+              "secrets/aws",
+              "secrets/pki",
+              "secrets/ssh",
+              "secrets/transit",
+              "secrets/totp",
+              "secrets/consul",
+              "secrets/nomad"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/server",
+              "operations/seal-unseal",
+              "operations/ha",
+              "operations/raft",
+              "operations/replication",
+              "operations/audit"
+            ]
+          },
+          {
+            "group": "Security",
+            "pages": [
+              "security/policies",
+              "security/namespaces",
+              "security/tokens",
+              "security/leases",
+              "security/mfa"
+            ]
+          },
+          {
+            "group": "Agent & Proxy",
+            "pages": [
+              "agent/overview",
+              "agent/configuration",
+              "proxy/overview"
+            ]
+          },
+          {
+            "group": "Plugins",
+            "pages": [
+              "plugins/overview",
+              "plugins/register",
+              "plugins/develop"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "CLI Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Core Commands",
             "pages": [
-              "api-reference/introduction"
+              "cli/overview",
+              "cli/server",
+              "cli/status",
+              "cli/login",
+              "cli/token"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Secrets Commands",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "cli/kv",
+              "cli/secrets",
+              "cli/lease"
+            ]
+          },
+          {
+            "group": "Auth Commands",
+            "pages": [
+              "cli/auth"
+            ]
+          },
+          {
+            "group": "Operator Commands",
+            "pages": [
+              "cli/operator",
+              "cli/operator-init",
+              "cli/operator-unseal",
+              "cli/operator-seal",
+              "cli/operator-raft"
+            ]
+          },
+          {
+            "group": "Policy & Audit Commands",
+            "pages": [
+              "cli/policy",
+              "cli/audit",
+              "cli/namespace"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication",
+              "api/error-codes"
+            ]
+          },
+          {
+            "group": "System Backend",
+            "pages": [
+              "api/system/auth",
+              "api/system/mounts",
+              "api/system/policy",
+              "api/system/health",
+              "api/system/init",
+              "api/system/seal",
+              "api/system/audit",
+              "api/system/leases",
+              "api/system/plugins",
+              "api/system/raft"
+            ]
+          },
+          {
+            "group": "Go SDK",
+            "pages": [
+              "api/sdk/client",
+              "api/sdk/logical",
+              "api/sdk/auth",
+              "api/sdk/kv"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

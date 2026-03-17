@@ -1,0 +1,105 @@
+---
+title: 'GitHub auth method'
+description: 'The GitHub auth method lets members of a GitHub organization authenticate to Vault using a personal access token.'
+keywords: ['vault', 'github', 'auth', 'organization', 'personal access token', 'team']
+---
+
+The GitHub auth method lets users in a GitHub organization authenticate to Vault with a GitHub personal access token (PAT). Vault verifies that the token belongs to a user who is a member of the configured organization and maps GitHub team membership to Vault policies.
+
+<Warning>
+  This method requires users to create long-lived personal access tokens, which cannot be scoped to Vault only. For production environments, prefer an OIDC-based method with GitHub as the identity provider.
+</Warning>
+
+## Enable the method
+
+```bash
+vault auth enable github
+```
+
+## Configure the method
+
+At minimum, you must specify the GitHub organization that users must belong to:
+
+```bash
+vault write auth/github/config \
+  organization=my-org
+```
+
+### Configuration parameters
+
+| Parameter | Description |
+|---|---|
+| `organization` | Name of the GitHub organization. Users must be members of this org to authenticate. Required. |
+| `organization_id` | Numeric ID of the organization. Vault fetches this automatically on first write. Set it explicitly if the org might be renamed. |
+| `base_url` | GitHub API base URL. Set this for GitHub Enterprise (for example, `https://github.example.com/api/v3/`). |
+| `token_ttl` | Default TTL for issued tokens. |
+| `token_max_ttl` | Maximum TTL for issued tokens. |
+| `token_policies` | Policies attached to all tokens issued by this method (applied in addition to team/user mappings). |
+
+## Map teams to policies
+
+Vault reads the GitHub teams a user belongs to and maps each team to a set of Vault policies:
+
+```bash
+vault write auth/github/map/teams/ops-team \
+  value=ops-policy,default
+```
+
+List team mappings:
+
+```bash
+vault list auth/github/map/teams
+```
+
+Read a specific team mapping:
+
+```bash
+vault read auth/github/map/teams/ops-team
+```
+
+## Map users to policies
+
+You can also assign policies to specific GitHub usernames:
+
+```bash
+vault write auth/github/map/users/alice \
+  value=admin-policy,default
+```
+
+User-level policies are additive with team-level policies.
+
+## Log in
+
+Create a GitHub personal access token with the `read:org` scope, then authenticate:
+
+```bash
+vault login -method=github token=ghp_yourtokenhere
+```
+
+Via the API:
+
+```bash
+curl --request POST \
+  --data '{"token": "ghp_yourtokenhere"}' \
+  https://vault.example.com/v1/auth/github/login
+```
+
+Vault verifies that:
+1. The token is valid and belongs to a GitHub user.
+2. The user is a member of the configured organization.
+
+On success, Vault issues a token with the policies from the user's team memberships plus any user-specific policy mappings.
+
+## GitHub Enterprise
+
+Point the method at a GitHub Enterprise instance by setting `base_url`:
+
+```bash
+vault write auth/github/config \
+  organization=my-org \
+  base_url=https://github.example.com/api/v3/
+```
+
+<Note>
+  The `base_url` must end with a trailing slash and point to the API endpoint, not the web UI.
+</Note>

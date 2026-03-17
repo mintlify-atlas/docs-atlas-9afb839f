@@ -1,0 +1,169 @@
+---
+title: '/sys/policy'
+description: 'API reference for /sys/policy and /sys/policies/acl endpoints to list, read, create, and delete ACL policies.'
+keywords: ['vault', 'policy', 'acl', 'sys/policy', 'sys/policies']
+---
+
+Policies define the access rules for tokens. Vault supports HCL (HashiCorp Configuration Language) and JSON policy documents. The canonical API path for ACL policies is `/sys/policies/acl`.
+
+<Note>
+The Go SDK uses `/sys/policies/acl` for all policy operations. The legacy `/sys/policy` path is also supported for backwards compatibility.
+</Note>
+
+## List policies
+
+Returns a list of all ACL policy names.
+
+**Method:** `GET` with `?list=true`  
+**Path:** `/v1/sys/policies/acl`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  "http://127.0.0.1:8200/v1/sys/policies/acl?list=true"
+```
+
+```go Go SDK
+policies, err := client.Sys().ListPolicies()
+if err != nil {
+    log.Fatal(err)
+}
+for _, name := range policies {
+    fmt.Println(name)
+}
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "keys": ["default", "myapp-read", "root"]
+  }
+}
+```
+
+## Read a policy
+
+Returns the rules of a named policy.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/policies/acl/:name`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/policies/acl/myapp-read
+```
+
+```go Go SDK
+policyRules, err := client.Sys().GetPolicy("myapp-read")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(policyRules)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "name": "myapp-read",
+    "policy": "path \"secret/data/myapp/*\" {\n  capabilities = [\"read\", \"list\"]\n}\n"
+  }
+}
+```
+
+<ResponseField name="name" type="string">The policy name.</ResponseField>
+<ResponseField name="policy" type="string">The raw HCL or JSON policy document.</ResponseField>
+
+## Create or update a policy
+
+Creates a new policy or replaces an existing one.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/policies/acl/:name`
+
+### Request body
+
+<ParamField body="policy" type="string" required>
+  The policy document in HCL or JSON format.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{
+    "policy": "path \"secret/data/myapp/*\" {\n  capabilities = [\"read\", \"list\"]\n}\n"
+  }' \
+  http://127.0.0.1:8200/v1/sys/policies/acl/myapp-read
+```
+
+```go Go SDK
+policyRules := `
+path "secret/data/myapp/*" {
+  capabilities = ["read", "list"]
+}
+`
+err := client.Sys().PutPolicy("myapp-read", policyRules)
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Delete a policy
+
+Deletes a named ACL policy. Tokens with only this policy will subsequently have no capabilities.
+
+**Method:** `DELETE`  
+**Path:** `/v1/sys/policies/acl/:name`
+
+<Warning>
+Deleting a policy affects all tokens that have this policy. Those tokens may lose access to previously permitted paths.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request DELETE \
+  http://127.0.0.1:8200/v1/sys/policies/acl/myapp-read
+```
+
+```go Go SDK
+err := client.Sys().DeletePolicy("myapp-read")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Policy document syntax
+
+A policy document contains one or more path stanzas:
+
+```hcl
+# Allow reading and listing secrets under myapp
+path "secret/data/myapp/*" {
+  capabilities = ["read", "list"]
+}
+
+# Allow creating and updating tokens
+path "auth/token/create" {
+  capabilities = ["create", "update"]
+}
+```
+
+Valid capabilities are `create`, `read`, `update`, `delete`, `list`, `patch`, `sudo`, and `deny`.

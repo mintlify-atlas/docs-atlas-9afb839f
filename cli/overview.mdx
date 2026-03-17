@@ -1,0 +1,212 @@
+---
+title: 'CLI overview'
+description: 'How the Vault CLI works, global flags available on every command, output formats, and environment variables.'
+keywords: ['vault', 'cli', 'overview', 'flags', 'environment variables']
+---
+
+The Vault CLI is a thin wrapper around the Vault HTTP API. Every command maps directly to an API request, so you can reproduce any CLI action as a raw HTTP call.
+
+## How the CLI finds Vault
+
+The CLI needs two pieces of information to talk to a Vault server: the address and a token.
+
+| Variable | Default | Description |
+|---|---|---|
+| `VAULT_ADDR` | `https://127.0.0.1:8200` | Address of the Vault server. |
+| `VAULT_TOKEN` | (none) | Token to use for requests. If unset, Vault reads the cached token from the token helper (`~/.vault-token` by default). |
+
+If neither `VAULT_ADDR` nor `-address` is set, the CLI defaults to `https://127.0.0.1:8200` and prints a warning.
+
+## Getting help
+
+```bash
+# Show top-level help
+vault help
+
+# Show help for a specific command
+vault status -help
+vault kv get -help
+vault operator init -help
+```
+
+## Top-level commands
+
+| Command | Description |
+|---|---|
+| `vault server` | Start a Vault server |
+| `vault status` | Print seal and HA status |
+| `vault login` | Authenticate to Vault |
+| `vault token` | Token management subcommands |
+| `vault kv` | Key-value secrets engine subcommands |
+| `vault secrets` | Secrets engine management |
+| `vault lease` | Lease management |
+| `vault auth` | Auth method management |
+| `vault operator` | Operator subcommands (init, unseal, seal, raft) |
+| `vault policy` | Policy management |
+| `vault audit` | Audit device management |
+| `vault namespace` | Namespace management |
+| `vault read` | Read data from Vault |
+| `vault write` | Write data to Vault |
+| `vault delete` | Delete data from Vault |
+| `vault list` | List data in Vault |
+| `vault unwrap` | Unwrap a wrapped secret |
+| `vault path-help` | Show help for a path |
+| `vault print` | Print runtime config |
+| `vault plugin` | Plugin management |
+| `vault agent` | Run a Vault Agent |
+| `vault proxy` | Run a Vault Proxy |
+| `vault debug` | Collect debugging info |
+| `vault monitor` | Stream audit log |
+| `vault ssh` | Authenticate via SSH |
+| `vault version` | Print the Vault version |
+
+## Global flags
+
+Every Vault command accepts these flags. They can also be set via the corresponding environment variable.
+
+### HTTP options
+
+<ParamField name="-address" type="string" default="https://127.0.0.1:8200">
+  Address of the Vault server. Overrides `VAULT_ADDR`.
+</ParamField>
+
+<ParamField name="-agent-address" type="string">
+  Address of the Vault Agent. Overrides `VAULT_AGENT_ADDR`.
+</ParamField>
+
+<ParamField name="-ca-cert" type="string">
+  Path on the local disk to a single PEM-encoded CA certificate to verify the Vault server's SSL certificate. Takes precedence over `-ca-path`. Overrides `VAULT_CACERT`.
+</ParamField>
+
+<ParamField name="-ca-path" type="string">
+  Path on the local disk to a directory of PEM-encoded CA certificates to verify the Vault server's SSL certificate. Overrides `VAULT_CAPATH`.
+</ParamField>
+
+<ParamField name="-client-cert" type="string">
+  Path on the local disk to a single PEM-encoded certificate to use for TLS authentication. When specified, `-client-key` is also required. Overrides `VAULT_CLIENT_CERT`.
+</ParamField>
+
+<ParamField name="-client-key" type="string">
+  Path on the local disk to a single PEM-encoded private key matching the certificate from `-client-cert`. Overrides `VAULT_CLIENT_KEY`.
+</ParamField>
+
+<ParamField name="-namespace" type="string">
+  The namespace to use for the command. Allows the use of relative paths. `-ns` is an alias that takes precedence. Overrides `VAULT_NAMESPACE`.
+</ParamField>
+
+<ParamField name="-tls-server-name" type="string">
+  Name to use as the SNI host when connecting via TLS. Overrides `VAULT_TLS_SERVER_NAME`.
+</ParamField>
+
+<ParamField name="-tls-skip-verify" type="boolean" default="false">
+  Disable TLS certificate verification. Not recommended in production. Overrides `VAULT_SKIP_VERIFY`.
+</ParamField>
+
+<ParamField name="-disable-redirects" type="boolean" default="false">
+  Disable the default client behavior of honoring a single redirect response. Overrides `VAULT_DISABLE_REDIRECTS`.
+</ParamField>
+
+<ParamField name="-policy-override" type="boolean" default="false">
+  Override a Sentinel policy with a soft-mandatory `enforcement_level`.
+</ParamField>
+
+<ParamField name="-wrap-ttl" type="duration">
+  Wrap the response in a cubbyhole token with the given TTL. The wrapped response is retrieved with `vault unwrap`. Specified as a duration string like `30s` or `5m`. Overrides `VAULT_WRAP_TTL`.
+</ParamField>
+
+<ParamField name="-mfa" type="string">
+  Supply MFA credentials as part of the `X-Vault-MFA` header. Can be specified multiple times. Overrides `VAULT_MFA`.
+</ParamField>
+
+<ParamField name="-output-curl-string" type="boolean" default="false">
+  Print an equivalent `curl` command instead of executing the request, then exit.
+</ParamField>
+
+<ParamField name="-output-policy" type="boolean" default="false">
+  Print an example HCL policy that would allow this command to run, then exit.
+</ParamField>
+
+<ParamField name="-header" type="string">
+  Key-value pair (`key=value`) added as an HTTP header on every request. Headers starting with `X-Vault-` are forbidden. Can be specified multiple times.
+</ParamField>
+
+<ParamField name="-non-interactive" type="boolean" default="false">
+  Prevent the CLI from asking for user input via the terminal.
+</ParamField>
+
+<ParamField name="-unlock-key" type="string">
+  Key to unlock a namespace API lock.
+</ParamField>
+
+### Output options
+
+<ParamField name="-format" type="string" default="table">
+  Output format. Valid values: `table`, `json`, `yaml`, `pretty`. `raw` is accepted for `vault read` operations only. Overrides `VAULT_FORMAT`.
+</ParamField>
+
+<ParamField name="-field" type="string">
+  Print only the field with the given name. Takes precedence over other formatting flags. The result has no trailing newline, making it suitable for piping.
+</ParamField>
+
+## Output formats
+
+<Tabs>
+  <Tab title="table">
+    Human-readable, column-aligned table. Default for interactive use.
+
+    ```bash
+    vault status
+    # Key             Value
+    # ---             -----
+    # Seal Type       shamir
+    # Initialized     true
+    # Sealed          false
+    ```
+  </Tab>
+  <Tab title="json">
+    Raw JSON. Suitable for programmatic use or piping to `jq`.
+
+    ```bash
+    vault status -format=json
+    # {"type":"shamir","initialized":true,"sealed":false,...}
+    ```
+  </Tab>
+  <Tab title="yaml">
+    YAML output.
+
+    ```bash
+    vault status -format=yaml
+    ```
+  </Tab>
+  <Tab title="pretty">
+    Pretty-printed JSON with indentation.
+
+    ```bash
+    vault status -format=pretty
+    ```
+  </Tab>
+</Tabs>
+
+Set the `VAULT_FORMAT` environment variable to change the default format for all commands:
+
+```bash
+export VAULT_FORMAT=json
+vault status
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault server" href="/cli/server" icon="server">
+    Start a Vault server
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check Vault seal and HA status
+  </Card>
+  <Card title="vault login" href="/cli/login" icon="key">
+    Authenticate to Vault
+  </Card>
+  <Card title="vault operator" href="/cli/operator" icon="wrench">
+    Operator commands
+  </Card>
+</CardGroup>

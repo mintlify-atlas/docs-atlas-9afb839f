@@ -1,0 +1,216 @@
+---
+title: '/sys/auth'
+description: 'API reference for /sys/auth endpoints to list, enable, configure, and disable authentication methods.'
+keywords: ['vault', 'sys/auth', 'auth method', 'enable auth', 'disable auth']
+---
+
+The `/sys/auth` endpoints manage authentication method mounts. Auth methods are responsible for authenticating users and returning a client token.
+
+## List auth methods
+
+Returns all enabled auth methods and their configuration.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/auth`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/auth
+```
+
+```go Go SDK
+client, _ := api.NewClient(api.DefaultConfig())
+mounts, err := client.Sys().ListAuth()
+if err != nil {
+    log.Fatal(err)
+}
+for path, mount := range mounts {
+    fmt.Printf("%s: %s\n", path, mount.Type)
+}
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "token/": {
+    "type": "token",
+    "description": "token based credentials",
+    "accessor": "auth_token_xxxxxxxx",
+    "config": {
+      "default_lease_ttl": 0,
+      "max_lease_ttl": 0,
+      "force_no_cache": false,
+      "token_type": "default-service"
+    },
+    "local": false,
+    "seal_wrap": false,
+    "options": null
+  }
+}
+```
+
+## Read auth method
+
+Reads the configuration of a single auth method. Internally uses `GET /v1/sys/mounts/auth/:path` which does not require `sudo` permissions.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/mounts/auth/:path`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/mounts/auth/userpass
+```
+
+```go Go SDK
+mount, err := client.Sys().GetAuth("userpass/")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(mount.Type) // "userpass"
+```
+</CodeGroup>
+
+## Enable an auth method
+
+Enables a new auth method at the given path.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/auth/:path`
+
+### Request body
+
+<ParamField body="type" type="string" required>
+  The type of the auth method (e.g. `userpass`, `approle`, `kubernetes`, `aws`).
+</ParamField>
+
+<ParamField body="description" type="string">
+  Human-readable description of this auth method.
+</ParamField>
+
+<ParamField body="config" type="object">
+  Mount configuration.
+  <Expandable title="config properties">
+    <ParamField body="config.default_lease_ttl" type="string">
+      Default token TTL. Uses the system default if not set.
+    </ParamField>
+    <ParamField body="config.max_lease_ttl" type="string">
+      Maximum token TTL.
+    </ParamField>
+    <ParamField body="config.token_type" type="string">
+      Type of token to issue: `service` or `batch`.
+    </ParamField>
+    <ParamField body="config.listing_visibility" type="string">
+      Whether to show this mount in `sys/internal/ui/mounts`. Set to `unauth` to show unauthenticated.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="local" type="boolean" default="false">
+  Mark this auth method as a local mount, not replicated to performance secondaries.
+</ParamField>
+
+<ParamField body="seal_wrap" type="boolean" default="false">
+  Enable seal wrapping for this auth method.
+</ParamField>
+
+<ParamField body="options" type="object">
+  Mount-specific options as a string-to-string map (e.g. `{"version": "2"}` for KV).
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{
+    "type": "userpass",
+    "description": "Username/password auth"
+  }' \
+  http://127.0.0.1:8200/v1/sys/auth/userpass
+```
+
+```go Go SDK
+err := client.Sys().EnableAuthWithOptions("userpass/", &api.EnableAuthOptions{
+    Type:        "userpass",
+    Description: "Username/password auth",
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Disable an auth method
+
+Disables the auth method at the given path. All tokens issued through this method are immediately revoked.
+
+**Method:** `DELETE`  
+**Path:** `/v1/sys/auth/:path`
+
+<Warning>
+Disabling an auth method revokes all tokens issued by that method. This is irreversible.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request DELETE \
+  http://127.0.0.1:8200/v1/sys/auth/userpass
+```
+
+```go Go SDK
+err := client.Sys().DisableAuth("userpass/")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Response fields
+
+Each auth mount entry in the response map uses the mount path (with trailing `/`) as its key.
+
+<ResponseField name="type" type="string">
+  The auth method type.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  Human-readable description.
+</ResponseField>
+
+<ResponseField name="accessor" type="string">
+  Mount accessor, used for auditing and lookup operations.
+</ResponseField>
+
+<ResponseField name="uuid" type="string">
+  Unique identifier for this mount.
+</ResponseField>
+
+<ResponseField name="config" type="object">
+  Mount-level configuration.
+  <Expandable title="properties">
+    <ResponseField name="default_lease_ttl" type="integer">Default TTL in seconds.</ResponseField>
+    <ResponseField name="max_lease_ttl" type="integer">Maximum TTL in seconds.</ResponseField>
+    <ResponseField name="force_no_cache" type="boolean">Disable caching on this mount.</ResponseField>
+    <ResponseField name="token_type" type="string">Token type issued by this mount.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="local" type="boolean">
+  Whether this mount is local and not replicated.
+</ResponseField>
+
+<ResponseField name="seal_wrap" type="boolean">
+  Whether seal wrapping is enabled.
+</ResponseField>

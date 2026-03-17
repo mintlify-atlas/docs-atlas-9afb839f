@@ -1,0 +1,182 @@
+---
+title: '/sys/health'
+description: 'API reference for the /sys/health endpoint, including query parameters, response codes, and response fields.'
+keywords: ['vault', 'sys/health', 'health check', 'sealed', 'standby']
+---
+
+The `/sys/health` endpoint returns the health status of the Vault instance. It is commonly used with load balancer health checks because the HTTP response code reflects the server state without requiring authentication.
+
+## Check health
+
+**Methods:** `GET`, `HEAD`  
+**Path:** `/v1/sys/health`
+
+The `GET` method returns a JSON body with full status information. The `HEAD` method returns only the status code with no body — useful for lightweight checks.
+
+### Query parameters
+
+All parameters override the default response code for a given state. This lets you configure load balancers to treat standby nodes as healthy.
+
+<ParamField query="standbyok" type="boolean" default="false">
+  Return `200` for standby nodes instead of `429`.
+</ParamField>
+
+<ParamField query="perfstandbyok" type="boolean" default="false">
+  Return `200` for performance standby nodes instead of `473`.
+</ParamField>
+
+<ParamField query="activecode" type="integer" default="200">
+  Override the status code returned for active nodes.
+</ParamField>
+
+<ParamField query="standbycode" type="integer" default="429">
+  Override the status code returned for standby nodes.
+</ParamField>
+
+<ParamField query="sealedcode" type="integer" default="503">
+  Override the status code returned when Vault is sealed.
+</ParamField>
+
+<ParamField query="uninitcode" type="integer" default="501">
+  Override the status code returned when Vault is not initialized.
+</ParamField>
+
+<ParamField query="drsecondarycode" type="integer" default="472">
+  Override the status code returned for DR secondary nodes.
+</ParamField>
+
+<ParamField query="performancestandbycode" type="integer" default="473">
+  Override the status code returned for performance standby nodes.
+</ParamField>
+
+<ParamField query="haunhealthycode" type="integer" default="474">
+  Override the status code returned when the HA connection is unhealthy.
+</ParamField>
+
+<ParamField query="removedcode" type="integer" default="530">
+  Override the status code returned when the node is removed from the cluster.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+# Basic health check (no auth required)
+curl http://127.0.0.1:8200/v1/sys/health
+
+# Return 200 even for standby nodes
+curl "http://127.0.0.1:8200/v1/sys/health?standbyok=true"
+
+# Head-only check for load balancers
+curl --head http://127.0.0.1:8200/v1/sys/health
+```
+
+```go Go SDK
+client, _ := api.NewClient(api.DefaultConfig())
+health, err := client.Sys().Health()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Initialized: %v, Sealed: %v\n", health.Initialized, health.Sealed)
+```
+</CodeGroup>
+
+### Default response codes
+
+| Server state | Status code |
+|---|---|
+| Active and initialized | `200` |
+| Standby | `429` |
+| Performance standby | `473` |
+| DR secondary | `472` |
+| Sealed | `503` |
+| Not initialized | `501` |
+| HA connection unhealthy | `474` |
+| Removed from cluster | `530` |
+
+<Note>
+The `/sys/health` endpoint does not require an `X-Vault-Token` header. When no valid token is provided, the `version` and `cluster_name` fields may be redacted depending on listener configuration.
+</Note>
+
+### Response body
+
+```json
+{
+  "initialized": true,
+  "sealed": false,
+  "standby": false,
+  "performance_standby": false,
+  "replication_performance_mode": "disabled",
+  "replication_dr_mode": "disabled",
+  "server_time_utc": 1700000000,
+  "version": "1.18.0",
+  "enterprise": false,
+  "cluster_name": "vault-cluster-abc123",
+  "cluster_id": "12345678-abcd-efgh-ijkl-000000000000",
+  "echo_duration_ms": 0,
+  "clock_skew_ms": 0,
+  "replication_primary_canary_age_ms": 0
+}
+```
+
+<ResponseField name="initialized" type="boolean">
+  Whether Vault has been initialized.
+</ResponseField>
+
+<ResponseField name="sealed" type="boolean">
+  Whether Vault is sealed.
+</ResponseField>
+
+<ResponseField name="standby" type="boolean">
+  Whether this node is a standby.
+</ResponseField>
+
+<ResponseField name="performance_standby" type="boolean">
+  Whether this node is a performance standby (Enterprise).
+</ResponseField>
+
+<ResponseField name="replication_performance_mode" type="string">
+  Current performance replication mode: `disabled`, `primary`, or `secondary`.
+</ResponseField>
+
+<ResponseField name="replication_dr_mode" type="string">
+  Current disaster recovery replication mode: `disabled`, `primary`, or `secondary`.
+</ResponseField>
+
+<ResponseField name="server_time_utc" type="integer">
+  Unix timestamp of the server's current time.
+</ResponseField>
+
+<ResponseField name="version" type="string">
+  Vault version string.
+</ResponseField>
+
+<ResponseField name="enterprise" type="boolean">
+  Whether this is an Enterprise build.
+</ResponseField>
+
+<ResponseField name="cluster_name" type="string">
+  Name of the cluster. Omitted if unsealed information is unavailable.
+</ResponseField>
+
+<ResponseField name="cluster_id" type="string">
+  Unique identifier for the cluster.
+</ResponseField>
+
+<ResponseField name="echo_duration_ms" type="integer">
+  Time in milliseconds it takes for this node to echo to the active node.
+</ResponseField>
+
+<ResponseField name="clock_skew_ms" type="integer">
+  Measured clock skew between this node and the active node in milliseconds.
+</ResponseField>
+
+<ResponseField name="last_wal" type="integer">
+  Index of the last Write-Ahead Log entry on the active node. Omitted on standbys.
+</ResponseField>
+
+<ResponseField name="ha_connection_healthy" type="boolean">
+  Whether the HA heartbeat connection is healthy. Present only when applicable.
+</ResponseField>
+
+<ResponseField name="removed_from_cluster" type="boolean">
+  Whether this node has been removed from the cluster. Present only when applicable.
+</ResponseField>

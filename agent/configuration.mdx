@@ -1,0 +1,347 @@
+---
+title: 'Vault Agent configuration'
+description: 'Complete HCL configuration reference for Vault Agent, covering auto_auth, sink, template, cache, listener, and vault blocks.'
+keywords: ['vault agent', 'agent config', 'auto_auth', 'sink', 'template', 'hcl']
+---
+
+Vault Agent is configured with an HCL (or JSON) file. Pass one or more config files with the `-config` flag:
+
+```bash
+vault agent -config=/etc/vault/agent.hcl
+```
+
+You can supply multiple `-config` flags; the files are merged in order.
+
+## Top-level settings
+
+| Key | Type | Description |
+|---|---|---|
+| `exit_after_auth` | bool | Exit with code 0 after the first successful auth and all sinks have written the token. Default: `false`. |
+| `pid_file` | string | Path to write the agent PID. |
+| `log_level` | string | Log verbosity: `trace`, `debug`, `info`, `warn`, `error`. |
+| `log_format` | string | Log format: `standard` or `json`. |
+| `disable_idle_connections` | list | Subsystems for which to disable idle HTTP connections: `auto-auth`, `caching`, `templating`. |
+| `disable_keep_alives` | list | Subsystems for which to disable HTTP keep-alives. Same values as above. |
+
+## `vault` block
+
+Configures the connection to the Vault server.
+
+```hcl
+vault {
+  address        = "https://vault.example.com:8200"
+  ca_cert        = "/etc/ssl/certs/vault-ca.pem"
+  ca_path        = "/etc/ssl/certs/"
+  client_cert    = "/etc/vault/client.pem"
+  client_key     = "/etc/vault/client-key.pem"
+  tls_skip_verify = false
+  tls_server_name = "vault.example.com"
+  namespace      = "admin"
+
+  retry {
+    num_retries = 5
+  }
+}
+```
+
+| Key | Type | Description |
+|---|---|---|
+| `address` | string | Vault server URL. Overridden by `VAULT_ADDR`. |
+| `ca_cert` | string | Path to a PEM-encoded CA certificate file. Overridden by `VAULT_CACERT`. |
+| `ca_path` | string | Directory of PEM-encoded CA certificates. Overridden by `VAULT_CAPATH`. |
+| `client_cert` | string | Path to a PEM-encoded client certificate. Overridden by `VAULT_CLIENT_CERT`. |
+| `client_key` | string | Path to the private key for the client certificate. Overridden by `VAULT_CLIENT_KEY`. |
+| `tls_skip_verify` | bool | Skip TLS verification. Not recommended for production. |
+| `tls_server_name` | string | Expected server name in the certificate. Overridden by `VAULT_TLS_SERVER_NAME`. |
+| `namespace` | string | Vault namespace to use. |
+| `retry.num_retries` | int | Number of retries on transient errors. Set to `-1` to disable. |
+
+## `auto_auth` block
+
+Configures automatic authentication. Omit this block if you only need the cache/proxy listener.
+
+```hcl
+auto_auth {
+  enable_reauth_on_new_credentials = true
+
+  method "kubernetes" {
+    mount_path  = "auth/kubernetes"
+    namespace   = "admin"
+    min_backoff = "1s"
+    max_backoff = "5m"
+    exit_on_err = false
+
+    config {
+      role = "my-app"
+    }
+  }
+
+  sink "file" {
+    config {
+      path = "/run/vault/token"
+    }
+  }
+}
+```
+
+### `method` sub-block
+
+Exactly one `method` block is required inside `auto_auth`.
+
+| Key | Type | Description |
+|---|---|---|
+| type (label) | string | Auth method type. See supported types below. |
+| `mount_path` | string | Mount path of the auth method. Defaults to `auth/<type>`. |
+| `namespace` | string | Namespace to use for this auth method specifically. |
+| `wrap_ttl` | duration | If set, the token is response-wrapped with this TTL. |
+| `min_backoff` | duration | Minimum retry back-off interval. |
+| `max_backoff` | duration | Maximum retry back-off interval. |
+| `exit_on_err` | bool | Exit the agent if authentication returns a permanent error. |
+| `config` | map | Method-specific configuration (see below). |
+
+**Supported method types:** `token_file`, `approle`, `aws`, `azure`, `cert`, `cf`, `gcp`, `jwt`, `kerberos`, `kubernetes`, `ldap`, `oci`, `alicloud`.
+
+<AccordionGroup>
+  <Accordion title="token_file">
+    ```hcl
+    method "token_file" {
+      config {
+        token_file_path = "/etc/vault/token"
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="approle">
+    ```hcl
+    method "approle" {
+      config {
+        role_id_file_path                   = "/etc/vault/role-id"
+        secret_id_file_path                 = "/etc/vault/secret-id"
+        remove_secret_id_file_after_reading = true
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="kubernetes">
+    ```hcl
+    method "kubernetes" {
+      config {
+        role                       = "my-app"
+        token_path                 = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="aws">
+    ```hcl
+    method "aws" {
+      config {
+        type = "iam"
+        role = "my-aws-role"
+      }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### `sink` sub-block
+
+At least one `sink` block is required when `auto_auth` is configured, unless `api_proxy.use_auto_auth_token = true` or templates are defined.
+
+```hcl
+sink "file" {
+  wrap_ttl = "5m"   # optional: wrap the token
+
+  config {
+    path = "/run/vault/token"
+    mode = 0640
+  }
+}
+```
+
+| Key | Type | Description |
+|---|---|---|
+| type (label) | string | Sink type. Currently only `file` is supported. |
+| `wrap_ttl` | duration | Wrap the token using response-wrapping. |
+| `dh_type` | string | Diffie-Hellman key type for encrypting the token at rest. Only `curve25519` is supported. Must be paired with `dh_path`. |
+| `dh_path` | string | Path to the DH public key file. |
+| `derive_key` | bool | Derive an encryption key from the DH exchange. |
+| `aad` | string | Additional authenticated data for the encrypted sink. |
+| `config.path` | string | Path where the token file is written. |
+| `config.mode` | octal int | Unix permissions for the token file. Default: `0600`. |
+
+## `template` block
+
+Renders a Consul Template-compatible template to a destination file.
+
+```hcl
+template {
+  source      = "/etc/vault/templates/db-config.ctmpl"
+  destination = "/etc/app/db.conf"
+  perms       = 0640
+
+  exec {
+    command = ["systemctl", "reload", "my-app"]
+  }
+}
+```
+
+Template files use the Consul Template syntax with Vault-specific functions:
+
+```
+{{- with secret "database/creds/my-role" -}}
+[database]
+user     = {{ .Data.username }}
+password = {{ .Data.password }}
+{{- end -}}
+```
+
+| Key | Type | Description |
+|---|---|---|
+| `source` | string | Path to the template source file. Mutually exclusive with `contents`. |
+| `contents` | string | Inline template string. Mutually exclusive with `source`. |
+| `destination` | string | Path to write the rendered output. |
+| `perms` | octal int | Unix permissions for the destination file. |
+| `exec.command` | list | Command to run after the template is rendered. |
+| `error_on_missing_key` | bool | Return an error if a key referenced in the template does not exist. |
+
+## `template_config` block
+
+Global settings that apply to all templates.
+
+```hcl
+template_config {
+  exit_on_retry_failure         = true
+  static_secret_render_interval = "5m"
+  max_connections_per_host      = 10
+  lease_renewal_threshold       = 0.9
+}
+```
+
+## `cache` block
+
+Enables the local secret cache. Requires at least one `listener` block or one `template` block.
+
+```hcl
+cache {
+  use_auto_auth_token = true   # true | false | "force"
+
+  persist "kubernetes" {
+    path                    = "/vault/agent-cache"
+    keep_missing_on_restore = true
+    keep_missing_on_fetch_failure = false
+  }
+}
+```
+
+| Key | Type | Description |
+|---|---|---|
+| `use_auto_auth_token` | bool/string | Use the auto-auth token for proxied requests. Set to `"force"` to override any `X-Vault-Token` header. |
+| `enforce_consistency` | string | `"always"` or `"never"`. Controls read-after-write consistency. |
+| `when_inconsistent` | string | `"fail"`, `"retry"`, or `"forward"`. Action when a stale read is detected. |
+
+## `listener` block
+
+Starts a local HTTP listener so applications can send Vault API requests through the agent.
+
+```hcl
+listener "tcp" {
+  address     = "127.0.0.1:8100"
+  tls_disable = true
+}
+```
+
+<Warning>
+  The API proxy provided by a `listener` block in Vault Agent is deprecated. Use [Vault Proxy](/proxy/overview) for request forwarding instead.
+</Warning>
+
+## `exec` and `env_template` blocks
+
+Use these blocks together to inject secrets as environment variables into a child process.
+
+```hcl
+exec {
+  command                  = ["/usr/bin/my-app"]
+  restart_on_secret_changes = "always"   # "always" | "never"
+}
+
+env_template "DB_PASSWORD" {
+  contents = "{{ with secret \"secret/data/db\" }}{{ .Data.data.password }}{{ end }}"
+  error_on_missing_key = true
+}
+```
+
+<Note>
+  The `env_template` block cannot be used alongside `template` or `api_proxy` blocks.
+</Note>
+
+## Complete example
+
+```hcl
+vault {
+  address = "https://vault.example.com:8200"
+  ca_cert = "/etc/ssl/certs/vault-ca.pem"
+
+  retry {
+    num_retries = 5
+  }
+}
+
+auto_auth {
+  method "kubernetes" {
+    config {
+      role = "my-app"
+    }
+  }
+
+  sink "file" {
+    config {
+      path = "/run/vault/token"
+    }
+  }
+}
+
+template_config {
+  static_secret_render_interval = "5m"
+  exit_on_retry_failure         = true
+}
+
+template {
+  source      = "/etc/vault/templates/app.conf.ctmpl"
+  destination = "/etc/app/app.conf"
+  perms       = 0640
+
+  exec {
+    command = ["systemctl", "reload", "my-app"]
+  }
+}
+
+cache {
+  use_auto_auth_token = true
+}
+
+log_level  = "info"
+log_format = "json"
+pid_file   = "/run/vault-agent.pid"
+```
+
+## Starting the agent
+
+```bash
+vault agent -config=/etc/vault/agent.hcl
+```
+
+Useful flags:
+
+| Flag | Description |
+|---|---|
+| `-config=<path>` | Path to a config file. Repeat to merge multiple files. |
+| `-exit-after-auth` | Exit after the first successful auth (all sinks written). |
+| `-log-level=<level>` | Override the log level from config. |
+| `-log-format=<format>` | Override the log format from config. |
+
+To reload the configuration (log level and TLS certificates only) without restarting:
+
+```bash
+kill -HUP $(cat /run/vault-agent.pid)
+```

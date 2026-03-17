@@ -1,0 +1,190 @@
+---
+title: 'Token auth method'
+description: 'The token auth method is the built-in Vault authentication mechanism. Every other auth method ultimately issues a token.'
+keywords: ['vault', 'token', 'auth', 'service token', 'batch token', 'periodic token', 'accessor', 'root token']
+---
+
+The token auth method is built into Vault and cannot be disabled. Every other auth method ultimately issues a token after successful authentication. You can also create tokens directly using `vault token create`.
+
+## Token types
+
+<AccordionGroup>
+  <Accordion title="Service tokens">
+    Service tokens are the default token type. They are persisted on disk, support renewal, and can have child tokens. Service tokens have an accessor, can be looked up, and are revoked when their parent is revoked.
+
+    Service tokens are prefixed with `hvs.`.
+  </Accordion>
+  <Accordion title="Batch tokens">
+    Batch tokens are lightweight, encrypted blobs that are not persisted on disk. They are designed for high-throughput workloads where performance matters more than full token lifecycle management. Batch tokens cannot be renewed or revoked individually, and they expire at their TTL.
+
+    Batch tokens are prefixed with `hvb.`.
+
+    Create a batch token:
+
+    ```bash
+    vault token create -type=batch -ttl=5m
+    ```
+  </Accordion>
+  <Accordion title="Periodic tokens">
+    Periodic tokens have a fixed renewal period rather than a maximum TTL. As long as you renew the token before each period expires, it never expires. These are useful for long-lived services that need persistent credentials.
+
+    ```bash
+    vault token create -period=24h
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Token hierarchy and parent/child relationships
+
+Every service token (except root tokens) has a parent token. When you create a token, it becomes a child of the token used to create it. This hierarchy has important lifecycle implications:
+
+- Revoking a parent token revokes all child tokens and their leases recursively.
+- A child token cannot have a TTL longer than its parent's remaining TTL.
+- Orphan tokens have no parent and are not affected by any other token's revocation.
+
+Create an orphan token:
+
+```bash
+vault token create -orphan
+```
+
+## Creating tokens
+
+```bash
+vault token create
+```
+
+Common options:
+
+```bash
+vault token create \
+  -policy=my-policy \
+  -ttl=1h \
+  -renewable=true \
+  -display-name=my-app
+```
+
+| Flag | Description |
+|---|---|
+| `-policy` | Policy to attach. Can be specified multiple times. |
+| `-ttl` | Token TTL. Defaults to the method or system default. |
+| `-max-ttl` | Maximum lifetime of the token. |
+| `-period` | Create a periodic token with this renewal period. |
+| `-explicit-max-ttl` | Hard upper bound on the token lifetime, not renewable past this. |
+| `-renewable` | Whether the token can be renewed (default: true). |
+| `-use-limit` | Number of uses before the token is automatically revoked. |
+| `-orphan` | Create a token with no parent. |
+| `-type` | `service` (default) or `batch`. |
+| `-display-name` | Human-readable name attached to the token. |
+
+## Token lookup
+
+Look up information about your current token:
+
+```bash
+vault token lookup
+```
+
+Look up a specific token:
+
+```bash
+vault token lookup <token>
+```
+
+Look up a token by its accessor:
+
+```bash
+vault token lookup -accessor <accessor>
+```
+
+## Token renewal
+
+Renew your current token:
+
+```bash
+vault token renew
+```
+
+Renew a specific token and optionally extend the TTL:
+
+```bash
+vault token renew -increment=2h <token>
+```
+
+<Note>
+  You cannot renew a token past its maximum TTL. Periodic tokens are an exception — they renew indefinitely as long as renewal occurs within each period.
+</Note>
+
+## Token revocation
+
+Revoke your current token:
+
+```bash
+vault token revoke -self
+```
+
+Revoke a specific token (and all its children):
+
+```bash
+vault token revoke <token>
+```
+
+Revoke by accessor without knowing the token value:
+
+```bash
+vault token revoke -accessor <accessor>
+```
+
+Revoke only the token but not its children (orphan the children):
+
+```bash
+vault token revoke -mode=orphan <token>
+```
+
+## Root tokens
+
+Root tokens have the `root` policy attached, which grants full access to Vault with no restrictions. Root tokens:
+
+- Can create other root tokens.
+- Are exempt from all ACL, MFA, and control group requirements.
+- Do not expire (unless created with an explicit TTL).
+
+<Warning>
+  Root tokens should be created only for initial setup or break-glass scenarios and immediately revoked after use. Store them securely and treat them like the highest-privilege credential in your system.
+</Warning>
+
+Generate a new root token using the operator generate-root workflow:
+
+```bash
+vault operator generate-root -init
+```
+
+## Token accessors
+
+Every service token has a corresponding accessor. The accessor is a non-sensitive identifier you can use to perform management operations without knowing the token value itself:
+
+- Look up token metadata.
+- Renew the token.
+- Revoke the token.
+- Audit token usage without exposing the token.
+
+List all token accessors:
+
+```bash
+vault list auth/token/accessors
+```
+
+## Configuration options
+
+The token auth method is tuned at `sys/auth/token/tune`. The most commonly adjusted settings:
+
+| Option | Description |
+|---|---|
+| `default_lease_ttl` | Default TTL for new tokens when no TTL is explicitly specified. |
+| `max_lease_ttl` | Maximum TTL a token can be created or renewed for. |
+
+```bash
+vault write sys/auth/token/tune \
+  default_lease_ttl=1h \
+  max_lease_ttl=24h
+```

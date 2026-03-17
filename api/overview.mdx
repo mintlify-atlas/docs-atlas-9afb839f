@@ -1,0 +1,176 @@
+---
+title: 'HTTP API overview'
+description: 'Reference for the Vault HTTP API, including base URL format, request and response conventions, authentication, pagination, and help.'
+keywords: ['vault', 'api', 'http', 'rest', 'overview']
+---
+
+Vault exposes its entire feature set through an HTTP API. Every operation you can perform with the Vault CLI or UI is available via the API.
+
+## Base URL
+
+All API routes are versioned under `/v1/`. The default address is:
+
+```
+http://127.0.0.1:8200/v1/
+```
+
+Set the `VAULT_ADDR` environment variable to point your client at a different address:
+
+```bash
+export VAULT_ADDR="https://vault.example.com"
+```
+
+<Note>
+Vault API version `v1` is the only supported version. There is no `/v2/` prefix.
+</Note>
+
+## Request format
+
+Vault accepts JSON request bodies. Set `Content-Type: application/json` when sending a body. Query parameters are also accepted for GET and LIST requests.
+
+```bash
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --header "Content-Type: application/json" \
+  --request POST \
+  --data '{"type": "kv"}' \
+  http://127.0.0.1:8200/v1/sys/mounts/secret
+```
+
+## Response format
+
+All responses are JSON objects. Successful responses typically contain a `data` key with the payload. Some endpoints return `204 No Content` on success with no body.
+
+```json
+{
+  "request_id": "5b115c77-29c8-d3b0-f7ef-5c7e3fc4fe68",
+  "lease_id": "",
+  "renewable": false,
+  "lease_duration": 0,
+  "data": {
+    "value": "bar"
+  },
+  "wrap_info": null,
+  "warnings": null,
+  "auth": null
+}
+```
+
+<ResponseField name="request_id" type="string">
+  Unique identifier for this request. Useful for correlating log entries.
+</ResponseField>
+
+<ResponseField name="lease_id" type="string">
+  Populated for secrets that have a lease. Use this ID to renew or revoke the secret.
+</ResponseField>
+
+<ResponseField name="renewable" type="boolean">
+  Whether the lease associated with this secret can be renewed.
+</ResponseField>
+
+<ResponseField name="lease_duration" type="integer">
+  Time-to-live in seconds for the lease.
+</ResponseField>
+
+<ResponseField name="data" type="object">
+  The primary response payload. Shape varies by endpoint.
+</ResponseField>
+
+<ResponseField name="warnings" type="string[]">
+  Non-fatal warnings about the request. The operation succeeded even when this field is non-null.
+</ResponseField>
+
+<ResponseField name="auth" type="object">
+  Present only on login responses. Contains the client token and associated metadata.
+  <Expandable title="properties">
+    <ResponseField name="client_token" type="string">The token to use in subsequent requests.</ResponseField>
+    <ResponseField name="accessor" type="string">Token accessor for auditing.</ResponseField>
+    <ResponseField name="policies" type="string[]">List of policies attached to the token.</ResponseField>
+    <ResponseField name="lease_duration" type="integer">Token TTL in seconds.</ResponseField>
+    <ResponseField name="renewable" type="boolean">Whether the token is renewable.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Authentication
+
+Pass your Vault token in the `X-Vault-Token` header on every request:
+
+```bash
+curl \
+  --header "X-Vault-Token: hvs.XXXXXXXX" \
+  http://127.0.0.1:8200/v1/secret/data/myapp
+```
+
+You can also use the `Authorization: Bearer <token>` header (RFC 6750). See [API authentication](/api/authentication) for details.
+
+## Namespaces (Enterprise)
+
+Vault Enterprise supports namespaces. Specify the target namespace in the `X-Vault-Namespace` header:
+
+```bash
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --header "X-Vault-Namespace: team-a" \
+  http://127.0.0.1:8200/v1/secret/data/config
+```
+
+You can also embed the namespace directly in the path:
+
+```
+http://127.0.0.1:8200/v1/team-a/secret/data/config
+```
+
+Set the `VAULT_NAMESPACE` environment variable to avoid repeating the header:
+
+```bash
+export VAULT_NAMESPACE=team-a
+```
+
+## Important headers
+
+| Header | Description |
+|---|---|
+| `X-Vault-Token` | Authentication token |
+| `X-Vault-Namespace` | Target namespace (Enterprise) |
+| `X-Vault-Wrap-TTL` | Request response wrapping with the given TTL (e.g. `300`, `5m`) |
+| `X-Vault-MFA` | MFA credentials in the form `method_id:code` |
+| `X-Vault-Policy-Override` | Set to `true` to override soft-mandatory Sentinel policies |
+
+## Rate limiting
+
+Vault applies rate limiting through lease-count and request-count quotas configured at `sys/quotas/`. When a quota is exceeded, the server returns `429 Too Many Requests`. Clients should implement exponential back-off and retry logic.
+
+The Go API client includes built-in retry support. By default it retries twice on 5xx responses, with jittered exponential back-off between 1 and 1.5 seconds.
+
+## List operations
+
+Use the `LIST` HTTP method or append `?list=true` to a `GET` request to list keys at a path. List responses contain a `data.keys` array:
+
+```bash
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request LIST \
+  http://127.0.0.1:8200/v1/secret/metadata
+```
+
+```json
+{
+  "data": {
+    "keys": ["myapp/", "database/"]
+  }
+}
+```
+
+Vault does not support offset-based pagination. To page through large result sets, use the key names from each response to construct subsequent requests.
+
+## Human-readable help
+
+Append `?help=1` to any path to retrieve a human-readable description of that endpoint:
+
+```bash
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  "http://127.0.0.1:8200/v1/sys/mounts?help=1"
+```
+
+The response includes a description, a list of accepted HTTP methods, and field-level documentation for all parameters.

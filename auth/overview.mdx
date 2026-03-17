@@ -1,0 +1,123 @@
+---
+title: 'Auth methods overview'
+description: 'Auth methods are the components in Vault that perform authentication and assign identity and policies to users and machines.'
+keywords: ['vault', 'auth', 'authentication', 'methods', 'policies', 'tokens']
+---
+
+Auth methods are the components in Vault that perform authentication. When a client authenticates successfully, Vault issues a token that the client uses for subsequent requests. Each auth method validates credentials in a different way — one might verify a username and password, another might verify a signed AWS request or a Kubernetes service account JWT.
+
+## How auth methods work
+
+When you authenticate to Vault, the following sequence occurs:
+
+<Steps>
+  <Step title="Client presents credentials">
+    The client sends credentials to the relevant auth method endpoint (for example, `auth/userpass/login/alice`).
+  </Step>
+  <Step title="Vault validates the credentials">
+    The auth method verifies the credentials against its configured backend (directory service, cloud provider API, etc.).
+  </Step>
+  <Step title="Vault generates a token">
+    On success, Vault creates a token and attaches the policies associated with that identity. The token is returned to the client.
+  </Step>
+  <Step title="Client uses the token">
+    The client presents the token on all subsequent API requests. Vault authorizes each request based on the token's attached policies.
+  </Step>
+</Steps>
+
+<Info>
+  The token auth method is the only method enabled by default. All other methods must be explicitly enabled.
+</Info>
+
+## Enabling an auth method
+
+Enable an auth method at a path with `vault auth enable`:
+
+```bash
+vault auth enable userpass
+```
+
+You can mount the same method at multiple paths:
+
+```bash
+vault auth enable -path=userpass-prod userpass
+vault auth enable -path=userpass-dev  userpass
+```
+
+Each path behaves as an independent instance with its own configuration and roles.
+
+## Listing auth methods
+
+```bash
+vault auth list
+```
+
+This returns all currently enabled auth methods along with their type, accessor, and description.
+
+## Built-in auth methods
+
+| Method | Type name | Description |
+|---|---|---|
+| [Token](/auth/token) | `token` | Log in with a Vault token directly. Always enabled. |
+| [Username/password](/auth/userpass) | `userpass` | Log in with a username and bcrypt-hashed password. |
+| [AppRole](/auth/approle) | `approle` | Machine-to-machine auth using a RoleID and SecretID. |
+| [AWS](/auth/aws) | `aws` | Authenticate EC2 instances or IAM identities. |
+| [Kubernetes](/auth/kubernetes) | `kubernetes` | Authenticate pods using service account JWTs. |
+| [LDAP](/auth/ldap) | `ldap` | Authenticate against an LDAP directory. |
+| [GitHub](/auth/github) | `github` | Authenticate GitHub users in an organization. |
+| [TLS Certificate](/auth/cert) | `cert` | Authenticate using a client TLS certificate. |
+| [OIDC/JWT](/auth/oidc) | `oidc` | Authenticate via OpenID Connect or JWT. |
+
+## Attaching policies to auth methods
+
+Each auth method maps authenticated identities to one or more Vault policies. The exact mechanism depends on the method:
+
+- **Token**: policies are set at token creation time.
+- **Userpass**: `token_policies` is configured per user.
+- **AppRole**: `token_policies` is configured per role.
+- **AWS / Kubernetes / LDAP / GitHub / OIDC**: policies are mapped to roles, groups, or the method configuration.
+
+Vault merges policies from all sources (identity, group membership, role) to compute the effective permissions for a token.
+
+<Note>
+  The `default` policy is automatically attached to every non-root token unless you explicitly exclude it.
+</Note>
+
+## Tuning auth methods
+
+You can tune mount-level settings such as default token TTL, maximum TTL, and audit logging options:
+
+```bash
+vault auth tune \
+  -default-lease-ttl=1h \
+  -max-lease-ttl=24h \
+  userpass/
+```
+
+Read the current tuning for a mount:
+
+```bash
+vault read sys/auth/userpass/tune
+```
+
+### Common tuning options
+
+| Option | Description |
+|---|---|
+| `default-lease-ttl` | Default TTL for tokens issued by this method. Overrides the system default. |
+| `max-lease-ttl` | Maximum TTL for tokens issued by this method. |
+| `audit-non-hmac-request-keys` | Keys whose values are not HMAC'd in audit logs. |
+| `listing-visibility` | Whether this mount appears in `vault auth list` output for unauthenticated users. |
+| `passthrough-request-headers` | HTTP request headers to pass through to the backend. |
+
+## Disabling an auth method
+
+Disabling an auth method immediately revokes all tokens that were issued by it:
+
+```bash
+vault auth disable userpass/
+```
+
+<Warning>
+  Disabling an auth method is irreversible and immediately invalidates all tokens issued by that mount. Ensure you have an alternative way to authenticate before disabling.
+</Warning>

@@ -1,0 +1,178 @@
+---
+title: 'Auth operations'
+description: 'Reference for authentication operations via the Vault Go SDK, including Login, MFA login, and token renewal.'
+keywords: ['vault', 'go', 'sdk', 'auth', 'login', 'AuthMethod', 'MFA']
+---
+
+The `Auth` client provides helpers for authenticating against Vault auth methods. Access it through `client.Auth()`. It is defined in `api/auth.go`.
+
+## AuthMethod interface
+
+All pluggable auth methods implement the `AuthMethod` interface:
+
+```go
+type AuthMethod interface {
+    Login(ctx context.Context, client *Client) (*Secret, error)
+}
+```
+
+The `auth` sub-packages (`api/auth/approle`, `api/auth/kubernetes`, `api/auth/aws`, etc.) each provide a type that implements this interface.
+
+## Login
+
+Authenticate using any `AuthMethod`. After a successful login, the client's token is automatically set to the returned `ClientToken`.
+
+```go
+func (a *Auth) Login(ctx context.Context, authMethod AuthMethod) (*Secret, error)
+```
+
+```go
+import (
+    vault "github.com/hashicorp/vault/api"
+    auth  "github.com/hashicorp/vault/api/auth/approle"
+)
+
+client, err := vault.NewClient(nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+// Read the AppRole credentials
+roleID := os.Getenv("VAULT_ROLE_ID")
+secretID := &auth.SecretID{FromString: os.Getenv("VAULT_SECRET_ID")}
+
+approleAuth, err := auth.NewAppRoleAuth(roleID, secretID)
+if err != nil {
+    log.Fatal(err)
+}
+
+authInfo, err := client.Auth().Login(context.Background(), approprleAuth)
+if err != nil {
+    log.Fatal(err)
+}
+// client.Token() now returns the new token
+fmt.Println("Token:", client.Token())
+fmt.Println("TTL:", authInfo.Auth.LeaseDuration)
+```
+
+`Login` internally calls `authMethod.Login(ctx, client)` and then calls `client.SetToken(s.Auth.ClientToken)` on success (see `api/auth.go:78`).
+
+## Token management
+
+After login, manage the token with the standard client methods:
+
+```go
+// Get the current token
+token := client.Token()
+
+// Set a token directly (e.g. loaded from a file or secret manager)
+client.SetToken("hvs.XXXXXXXX")
+
+// Clear the token
+client.ClearToken()
+```
+
+## Token renewal with LifetimeWatcher
+
+Use `NewLifetimeWatcher` to automatically renew a token before it expires:
+
+```go
+watcher, err := client.NewLifetimeWatcher(&vault.LifetimeWatcherInput{
+    Secret: authInfo, // the *Secret returned by Login
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+go watcher.Start()
+defer watcher.Stop()
+
+for {
+    select {
+    case err := <-watcher.DoneCh():
+        if err != nil {
+            log.Printf("token renewal failed: %v", err)
+        }
+        // Token can no longer be renewed; re-login.
+        return
+    case renewal := <-watcher.RenewCh():
+        log.Printf("token renewed, new TTL: %ds", renewal.Secret.Auth.LeaseDuration)
+    }
+}
+```
+
+## MFA login
+
+### Single-phase MFA
+
+Provide MFA credentials along with the primary credentials in a single call:
+
+```go
+func (a *Auth) MFALogin(ctx context.Context, authMethod AuthMethod, creds ...string) (*Secret, error)
+```
+
+```go
+authInfo, err := client.Auth().MFALogin(
+    context.Background(),
+    approleAuth,
+    "my-totp-method:123456",
+)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+### Two-phase MFA
+
+When no credentials are provided to `MFALogin`, it performs the first phase and returns an `MFARequirement`:
+
+```go
+// Phase 1: authenticate without MFA credentials
+mfaSecret, err := client.Auth().MFALogin(context.Background(), approleAuth)
+if err != nil {
+    log.Fatal(err)
+}
+
+// Phase 2: validate MFA using the returned requirement
+authInfo, err := client.Auth().MFAValidate(
+    context.Background(),
+    mfaSecret,
+    map[string]interface{}{
+        "my-totp-method": []string{"123456"},
+    },
+)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+`MFAValidate` calls `sys/mfa/validate` internally (see `api/auth.go:64`).
+
+## Auth response fields
+
+The `Secret.Auth` field is populated on successful login:
+
+```go
+type SecretAuth struct {
+    ClientToken      string
+    Accessor         string
+    Policies         []string
+    TokenPolicies    []string
+    IdentityPolicies []string
+    Metadata         map[string]string
+    LeaseDuration    int
+    Renewable        bool
+    EntityID         string
+    TokenType        string
+    Orphan           bool
+    MFARequirement   *MFARequirement
+}
+```
+
+<ResponseField name="ClientToken" type="string">The issued client token.</ResponseField>
+<ResponseField name="Accessor" type="string">Token accessor for auditing.</ResponseField>
+<ResponseField name="Policies" type="string[]">All policies attached to this token.</ResponseField>
+<ResponseField name="LeaseDuration" type="integer">Token TTL in seconds.</ResponseField>
+<ResponseField name="Renewable" type="boolean">Whether the token can be renewed.</ResponseField>
+<ResponseField name="EntityID" type="string">Identity entity ID associated with the token.</ResponseField>
+<ResponseField name="TokenType" type="string">`service` or `batch`.</ResponseField>

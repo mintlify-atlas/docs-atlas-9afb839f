@@ -1,0 +1,272 @@
+---
+title: 'Vault policies'
+description: 'Define and manage access control policies in HashiCorp Vault using HCL path rules and capabilities.'
+keywords: ['vault', 'policy', 'acl', 'hcl', 'capabilities', 'access control', 'sentinel']
+---
+
+Policies control what a Vault token is allowed to do. Every request Vault receives is checked against the policies attached to the token making the request. If no policy grants access, Vault denies the request.
+
+Policies are written in HCL (or JSON) and specify a set of paths with the capabilities allowed on each path.
+
+## Policy syntax
+
+A policy is a list of `path` blocks. Each block names a Vault API path and declares which capabilities are allowed there.
+
+```hcl
+# Allow reading and listing secrets under secret/data/myapp
+path "secret/data/myapp/*" {
+  capabilities = ["read", "list"]
+}
+
+# Allow creating and updating credentials
+path "database/creds/my-role" {
+  capabilities = ["read"]
+}
+```
+
+## Capabilities
+
+Capabilities map to HTTP operations on the Vault API. They come directly from the Vault source (`vault/policy.go`):
+
+| Capability | HTTP equivalent | Description |
+|---|---|---|
+| `create` | POST/PUT (new resource) | Create a new secret or resource. |
+| `read` | GET | Read an existing secret or resource. |
+| `update` | POST/PUT (existing resource) | Update an existing secret or resource. |
+| `delete` | DELETE | Delete a secret or resource. |
+| `list` | LIST | List keys or resources at a path. |
+| `patch` | PATCH | Partially update an existing resource. |
+| `sudo` | — | Bypass root-protected paths. Required for certain `sys/` paths. |
+| `deny` | — | Explicitly deny access, overriding any other capabilities. |
+| `subscribe` | — | Subscribe to event notifications for a path. |
+
+When you specify `deny`, all other capabilities for that path are ignored, even if another policy grants them.
+
+## Path patterns
+
+Vault supports three path matching styles:
+
+**Exact match** — matches only the specific path:
+
+```hcl
+path "secret/data/config" {
+  capabilities = ["read"]
+}
+```
+
+**Glob (`*`)** — matches the path prefix and everything below it:
+
+```hcl
+path "secret/data/myapp/*" {
+  capabilities = ["read", "list"]
+}
+```
+
+**Segment wildcard (`+`)** — matches a single path segment:
+
+```hcl
+path "secret/data/+/config" {
+  capabilities = ["read"]
+}
+```
+
+For example, `secret/data/+/config` matches `secret/data/prod/config` and `secret/data/dev/config` but not `secret/data/prod/app/config`.
+
+<Note>
+  The combination `+*` is forbidden. A path cannot contain both a segment wildcard and a trailing glob.
+</Note>
+
+## Advanced path options
+
+Path blocks support additional constraints beyond capabilities:
+
+```hcl
+path "secret/data/sensitive" {
+  capabilities = ["create", "update"]
+
+  # Only allow specific parameter keys
+  allowed_parameters = {
+    "ttl"   = []
+    "value" = []
+  }
+
+  # Forbid certain parameter keys
+  denied_parameters = {
+    "admin_override" = []
+  }
+
+  # These parameters must be present in the request
+  required_parameters = ["ttl"]
+
+  # Response-wrapping TTL constraints
+  min_wrapping_ttl = "1m"
+  max_wrapping_ttl = "1h"
+}
+```
+
+## Built-in policies
+
+Vault ships with two built-in policies that you cannot delete or modify:
+
+**`root`** — attached only to root tokens. Grants access to every path with every capability. You cannot assign this policy to non-root tokens.
+
+**`default`** — automatically attached to every token unless you explicitly exclude it with `no_default_policy`. It grants the following capabilities (from `vault/policy_store.go`):
+
+- `auth/token/lookup-self` — read
+- `auth/token/renew-self` — update
+- `auth/token/revoke-self` — update
+- `sys/capabilities-self` — update
+- `sys/leases/renew` and `sys/renew` — update
+- `sys/leases/lookup` — update
+- `cubbyhole/*` — create, read, update, delete, list
+- `sys/wrapping/wrap`, `sys/wrapping/lookup`, `sys/wrapping/unwrap` — update
+- `identity/entity/id/{{identity.entity.id}}` — read
+- `identity/entity/name/{{identity.entity.name}}` — read
+
+## Managing policies
+
+### Write a policy
+
+Store your policy in a `.hcl` file and upload it with `vault policy write`:
+
+```bash
+vault policy write my-policy policy.hcl
+```
+
+Policy names are normalized to lowercase. If you pass `My-Policy`, Vault stores it as `my-policy`.
+
+You can also pipe from stdin:
+
+```bash
+cat policy.hcl | vault policy write my-policy -
+```
+
+### Read a policy
+
+```bash
+vault policy read my-policy
+```
+
+### List policies
+
+```bash
+vault policy list
+```
+
+### Delete a policy
+
+```bash
+vault policy delete my-policy
+```
+
+You cannot delete the `default` policy or the `root` policy.
+
+## Attaching policies to tokens
+
+When you create a token, pass one or more policy names with `-policy`:
+
+```bash
+vault token create -policy=my-policy -policy=another-policy
+```
+
+When you log in through an auth method, the method's role or configuration determines which policies are attached. For example, with AppRole:
+
+```bash
+vault write auth/approle/role/my-role \
+  token_policies="my-policy,default"
+```
+
+## Policy templating
+
+Policies support identity-based templating. When a token with an associated entity is used, Vault replaces template variables with the entity's actual values at request time.
+
+Available template variables (from `vault/policy_store.go`):
+
+```hcl
+# Allow a token to read its own entity
+path "identity/entity/id/{{identity.entity.id}}" {
+  capabilities = ["read"]
+}
+
+path "identity/entity/name/{{identity.entity.name}}" {
+  capabilities = ["read"]
+}
+
+# Scope secrets to the entity's name
+path "secret/data/{{identity.entity.name}}/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}
+```
+
+The Vault source marks a policy as `Templated = true` when it detects these variables, which triggers substitution at ACL evaluation time.
+
+## Sentinel policies (Enterprise)
+
+<Warning>
+  Sentinel policies require HashiCorp Vault Enterprise.
+</Warning>
+
+Vault Enterprise supports two additional policy types backed by HashiCorp Sentinel:
+
+- **RGP (Role Governing Policy)** — attached to tokens like ACL policies but evaluated using Sentinel logic. Stored under `policy-rgp/`.
+- **EGP (Endpoint Governing Policy)** — attached to specific API paths regardless of the requesting token. Stored under `policy-egp/`.
+
+Both types allow you to write fine-grained rules in Sentinel's policy language, for example to enforce time-of-day restrictions or require specific request properties.
+
+## Example policies
+
+<AccordionGroup>
+  <Accordion title="Read-only secrets">
+    ```hcl
+    # Read-only access to the KV v2 secrets engine under secret/
+    path "secret/data/*" {
+      capabilities = ["read"]
+    }
+
+    path "secret/metadata/*" {
+      capabilities = ["read", "list"]
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Developer environment (full access to a prefix)">
+    ```hcl
+    # Full access to a developer's own secret path
+    path "secret/data/dev/{{identity.entity.name}}/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+
+    path "secret/metadata/dev/{{identity.entity.name}}/*" {
+      capabilities = ["delete", "list", "read"]
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Vault admin">
+    ```hcl
+    # Manage auth methods
+    path "auth/*" {
+      capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+    }
+
+    # Manage secrets engines
+    path "sys/mounts/*" {
+      capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+    }
+
+    # Manage policies
+    path "sys/policies/acl/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+
+    # Read system health and status
+    path "sys/health" {
+      capabilities = ["read", "sudo"]
+    }
+
+    path "sys/seal" {
+      capabilities = ["update", "sudo"]
+    }
+    ```
+  </Accordion>
+</AccordionGroup>

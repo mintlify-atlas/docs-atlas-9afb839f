@@ -1,0 +1,227 @@
+---
+title: 'Raft integrated storage'
+description: 'Configure and operate Vault with Raft integrated storage, including cluster bootstrap, peer management, snapshots, and Autopilot.'
+keywords: ['raft', 'integrated storage', 'boltdb', 'snapshot', 'autopilot', 'peer', 'join']
+---
+
+# Raft integrated storage
+
+Raft integrated storage embeds the [HashiCorp Raft](https://github.com/hashicorp/raft) consensus algorithm directly into Vault, removing the dependency on an external storage system such as Consul. All Vault data, including the barrier contents, is stored in a local BoltDB database on each node and replicated across the cluster via the Raft log.
+
+## How it works
+
+- Each node maintains a complete copy of the data in a local BoltDB file.
+- A leader is elected by Raft consensus. All writes go to the leader, which replicates them to a quorum of followers before acknowledging the write.
+- There is no external storage dependency. The cluster itself handles storage and HA coordination.
+- TLS keys for cluster communication are automatically generated and rotated every 24 hours.
+
+<Note>
+Raft storage requires the `cluster_addr` to be set. Vault will refuse to start if it is missing.
+</Note>
+
+## Configuration in HCL
+
+```hcl
+storage "raft" {
+  path    = "/opt/vault/data"  # Required: directory for BoltDB and Raft state
+  node_id = "vault-node-1"     # Optional: stable node identifier
+
+  # Optional: join the cluster automatically on start
+  retry_join {
+    leader_api_addr = "https://vault-node-2:8200"
+  }
+  retry_join {
+    leader_api_addr = "https://vault-node-3:8200"
+  }
+}
+
+# cluster_addr is required with Raft storage
+cluster_addr = "https://vault-node-1.example.com:8201"
+api_addr     = "https://vault-node-1.example.com:8200"
+
+# Required with Raft storage (must be explicitly set)
+disable_mlock = true
+```
+
+### Key storage parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `path` | Directory where Raft data and the BoltDB database are stored. Required. |
+| `node_id` | Stable identifier for this node. If omitted, a UUID is generated and persisted to `<path>/node-id`. |
+| `retry_join` | Stanza describing leader nodes to contact when bootstrapping. Repeatable. |
+| `max_entry_size` | Maximum size in bytes for a single Raft log entry. |
+| `autopilot_reconcile_interval` | How often Autopilot reconciles cluster state. |
+| `autopilot_update_interval` | How often Autopilot fetches node health updates. |
+
+## Bootstrap a new Raft cluster
+
+The first node in a new cluster bootstraps itself by running `vault operator init`. It creates the Raft cluster with itself as the sole voter.
+
+<Steps>
+  <Step title="Start the first node">
+    Start Vault with a Raft storage configuration. The node starts sealed.
+    ```bash
+    vault server -config=/etc/vault/config.hcl
+    ```
+  </Step>
+
+  <Step title="Initialize the cluster">
+    ```bash
+    vault operator init \
+      -key-shares=5 \
+      -key-threshold=3
+    ```
+    Save the unseal keys and root token securely.
+  </Step>
+
+  <Step title="Unseal the first node">
+    ```bash
+    vault operator unseal
+    # Repeat for the required number of key shares
+    ```
+  </Step>
+</Steps>
+
+## Adding nodes: `vault operator raft join`
+
+After the first node is initialized and unsealed, join additional nodes one at a time.
+
+<Steps>
+  <Step title="Start the new node">
+    Start the new Vault process with its own Raft configuration. The node starts sealed.
+    ```bash
+    vault server -config=/etc/vault/node2.hcl
+    ```
+  </Step>
+
+  <Step title="Join the Raft cluster">
+    From the new node, contact the active node:
+    ```bash
+    vault operator raft join https://vault-node-1.example.com:8200
+    ```
+    For auto-unseal clusters:
+    ```bash
+    vault operator raft join \
+      -leader-ca-cert=@/etc/vault/tls/ca.crt \
+      https://vault-node-1.example.com:8200
+    ```
+  </Step>
+
+  <Step title="Unseal the new node">
+    Unseal the new node by providing the required number of unseal key shares:
+    ```bash
+    vault operator unseal
+    ```
+    The node downloads the full Raft state from the leader and begins participating in consensus.
+  </Step>
+</Steps>
+
+<Note>
+If you configure `retry_join` stanzas in the storage block, the node attempts to join automatically on startup. You can skip the manual `vault operator raft join` call.
+</Note>
+
+## Listing peers
+
+```bash
+vault operator raft list-peers
+```
+
+Example output:
+
+```
+Node          Address                   State       Voter
+----          -------                   -----       -----
+vault-node-1  vault-node-1.example.com:8201  leader  true
+vault-node-2  vault-node-2.example.com:8201  follower  true
+vault-node-3  vault-node-3.example.com:8201  follower  true
+```
+
+## Removing a peer
+
+To remove a node from the cluster:
+
+```bash
+vault operator raft remove-peer <node-id>
+```
+
+<Warning>
+Only remove a peer if the node is permanently decommissioned. Removing a healthy node reduces your quorum. For a three-node cluster, removing one node makes the remaining two incapable of achieving consensus.
+</Warning>
+
+## Raft snapshots
+
+Snapshots capture the full state of the Raft log and BoltDB database at a point in time. Use them for backups and disaster recovery.
+
+### Save a snapshot
+
+```bash
+vault operator raft snapshot save /backup/vault-$(date +%Y%m%d).snap
+```
+
+The snapshot file is an encrypted archive that can only be restored to a cluster using the same seal configuration.
+
+### Restore a snapshot
+
+<Warning>
+Restoring a snapshot is destructive. It replaces all current cluster data with the snapshot contents. All nodes will re-synchronize from the restored state.
+</Warning>
+
+```bash
+vault operator raft snapshot restore /backup/vault-20241028.snap
+```
+
+Vault reloads its keyring and TLS keys after a restore. All in-memory caches are purged.
+
+## Autopilot
+
+Autopilot automates cluster health management. It is enabled by default and handles:
+
+- **Dead server cleanup** — Automatically removes nodes that have been unreachable for longer than `dead_server_last_contact_threshold`.
+- **Server stabilization** — Waits for a new node to be healthy for `server_stabilization_time` before promoting it to voter.
+- **Upgrade migrations** (Enterprise) — Automatically coordinates rolling upgrades across the cluster.
+
+### Viewing Autopilot state
+
+```bash
+vault operator raft autopilot state
+```
+
+### Configuring Autopilot
+
+```bash
+vault operator raft autopilot set-config \
+  -cleanup-dead-servers=true \
+  -dead-server-last-contact-threshold=24h \
+  -max-trailing-logs=250 \
+  -server-stabilization-time=10s \
+  -min-quorum=3
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `cleanup_dead_servers` | Automatically remove servers that have been dead for longer than the threshold. |
+| `dead_server_last_contact_threshold` | Time since last leader contact before a server is considered dead. |
+| `max_trailing_logs` | Maximum number of log entries a follower can be behind before being considered unhealthy. |
+| `min_quorum` | Minimum number of servers in the cluster before Autopilot prunes dead servers. |
+| `server_stabilization_time` | Time a new server must be healthy before Autopilot promotes it to voter. |
+
+## Performance standby nodes (Enterprise)
+
+Vault Enterprise nodes can be configured as **non-voters** that receive Raft log entries but do not participate in consensus elections. Non-voter nodes can serve read requests locally, increasing read throughput.
+
+Configure a non-voter node with:
+
+```hcl
+storage "raft" {
+  path         = "/opt/vault/data"
+  node_id      = "vault-perf-standby-1"
+  non_voter    = true  # Enterprise only
+
+  retry_join {
+    leader_api_addr = "https://vault-node-1:8200"
+  }
+}
+```
+
+Or set the `VAULT_RAFT_AUTOPILOT_DISABLE` and `VAULT_RAFT_NODEID` environment variables.

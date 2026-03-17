@@ -1,0 +1,160 @@
+---
+title: 'AppRole auth method'
+description: 'The AppRole auth method is designed for machine-to-machine authentication using a RoleID and SecretID.'
+keywords: ['vault', 'approle', 'role-id', 'secret-id', 'machine auth', 'automation']
+---
+
+The AppRole auth method is designed for automated workloads. Instead of a username and password, a machine presents a **RoleID** (a stable identifier, like a username) and a **SecretID** (a short-lived credential, like a password) to obtain a Vault token.
+
+This separation lets you deliver credentials securely: the RoleID can be baked into a deployment artifact, while the SecretID is injected at runtime from a trusted system.
+
+## Enable the method
+
+```bash
+vault auth enable approle
+```
+
+## Create a role
+
+```bash
+vault write auth/approle/role/my-role \
+  token_policies=default,my-app-policy \
+  token_ttl=1h \
+  token_max_ttl=4h \
+  secret_id_ttl=10m \
+  secret_id_num_uses=5
+```
+
+### Role parameters
+
+| Parameter | Description |
+|---|---|
+| `token_policies` | Policies attached to tokens issued by this role. |
+| `token_ttl` | Default TTL for issued tokens. |
+| `token_max_ttl` | Maximum lifetime for issued tokens. |
+| `secret_id_ttl` | TTL for generated SecretIDs. `0` means no expiration. |
+| `secret_id_num_uses` | Number of times a SecretID can be used before it expires. `0` means unlimited. |
+| `bind_secret_id` | Require a SecretID at login. Default: `true`. |
+| `secret_id_bound_cidrs` | Restrict SecretID usage to specific CIDR blocks. |
+| `token_bound_cidrs` | Restrict the issued token to specific CIDR blocks. |
+| `local_secret_ids` | Scope SecretIDs to the local cluster (set only at creation time). |
+
+## Get the RoleID
+
+The RoleID is a stable UUID that identifies the role. You read it once and embed it in your application or deployment artifact:
+
+```bash
+vault read auth/approle/role/my-role/role-id
+```
+
+```
+Key        Value
+---        -----
+role_id    db02de05-fa39-4855-059b-67221c5c2f63
+```
+
+## Get a SecretID
+
+Generate a new SecretID for the role. This is typically done by a trusted CI/CD system or secrets manager at deploy time:
+
+```bash
+vault write -f auth/approle/role/my-role/secret-id
+```
+
+```
+Key                   Value
+---                   -----
+secret_id             841771dc-11c9-bbc4-9a0b-1b65e614c55c
+secret_id_accessor    27756e7f-65b2-e9b9-6c55-5d8f7a5f7d5b
+secret_id_ttl         10m
+secret_id_num_uses    5
+```
+
+<Info>
+  Store the `secret_id_accessor`. You can use it to look up or revoke a SecretID without knowing its value.
+</Info>
+
+## Log in with RoleID and SecretID
+
+```bash
+vault write auth/approle/login \
+  role_id=db02de05-fa39-4855-059b-67221c5c2f63 \
+  secret_id=841771dc-11c9-bbc4-9a0b-1b65e614c55c
+```
+
+Vault returns a token with the policies configured on the role.
+
+Via the API:
+
+```bash
+curl --request POST \
+  --data '{"role_id":"db02de05...","secret_id":"841771dc..."}' \
+  https://vault.example.com/v1/auth/approle/login
+```
+
+## SecretID TTL and max uses
+
+SecretIDs have two independent expiry mechanisms that you can combine:
+
+- **`secret_id_ttl`**: the SecretID expires after this duration regardless of use count.
+- **`secret_id_num_uses`**: the SecretID expires after being used this many times.
+
+Set them on the role as defaults, or override them when generating a SecretID:
+
+```bash
+vault write auth/approle/role/my-role/secret-id \
+  ttl=5m \
+  num_uses=1
+```
+
+A `num_uses=1` SecretID is consumed after a single login, making it a one-time credential.
+
+## Pull vs. push SecretID modes
+
+<Tabs>
+  <Tab title="Pull mode (recommended)">
+    In pull mode, the application (or its deployment pipeline) requests a SecretID from Vault using a token that only has permission to read `auth/approle/role/my-role/secret-id`. Vault generates and returns the SecretID.
+
+    This is the recommended approach because Vault controls SecretID generation and can enforce TTLs and use limits.
+
+    ```bash
+    # The CI/CD system has a token with a policy like:
+    # path "auth/approle/role/my-role/secret-id" { capabilities = ["update"] }
+    vault write -f auth/approle/role/my-role/secret-id
+    ```
+  </Tab>
+  <Tab title="Push mode">
+    In push mode, you supply a specific SecretID value when creating it using the `custom-secret-id` endpoint. This is useful when you manage SecretID rotation externally.
+
+    ```bash
+    vault write auth/approle/role/my-role/custom-secret-id \
+      secret_id=my-custom-value
+    ```
+
+    <Warning>
+      Push mode puts you in control of SecretID uniqueness and entropy. Use a cryptographically random value.
+    </Warning>
+  </Tab>
+</Tabs>
+
+## Manage SecretIDs
+
+List all SecretID accessors for a role:
+
+```bash
+vault list auth/approle/role/my-role/secret-id
+```
+
+Look up a SecretID by its accessor:
+
+```bash
+vault write auth/approle/role/my-role/secret-id-accessor/lookup \
+  secret_id_accessor=27756e7f-65b2-e9b9-6c55-5d8f7a5f7d5b
+```
+
+Revoke a SecretID by its accessor:
+
+```bash
+vault write auth/approle/role/my-role/secret-id-accessor/destroy \
+  secret_id_accessor=27756e7f-65b2-e9b9-6c55-5d8f7a5f7d5b
+```

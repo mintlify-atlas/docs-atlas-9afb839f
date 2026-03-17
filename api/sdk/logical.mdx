@@ -1,0 +1,178 @@
+---
+title: 'Logical operations'
+description: 'Reference for Read, Write, Delete, and List operations via the Vault Go SDK Logical client.'
+keywords: ['vault', 'go', 'sdk', 'logical', 'read', 'write', 'delete', 'list']
+---
+
+The `Logical` client handles raw path-based operations against any Vault backend. Access it through `client.Logical()`. It is defined in `api/logical.go`.
+
+```go
+logical := client.Logical()
+```
+
+## Read
+
+Reads the value at the given Vault path (without the `/v1/` prefix).
+
+```go
+func (c *Logical) Read(path string) (*Secret, error)
+func (c *Logical) ReadWithContext(ctx context.Context, path string) (*Secret, error)
+func (c *Logical) ReadWithData(path string, data map[string][]string) (*Secret, error)
+func (c *Logical) ReadWithDataWithContext(ctx context.Context, path string, data map[string][]string) (*Secret, error)
+```
+
+A `nil` secret with a `nil` error means the path exists but returned no data (HTTP 404 with an empty body). Check for this explicitly.
+
+```go
+secret, err := client.Logical().Read("secret/data/myapp")
+if err != nil {
+    log.Fatal(err)
+}
+if secret == nil {
+    fmt.Println("secret not found")
+    return
+}
+fmt.Println(secret.Data)
+```
+
+### With query parameters
+
+Pass query parameters as a `map[string][]string`:
+
+```go
+// Read a specific KV v2 version
+secret, err := client.Logical().ReadWithData(
+    "secret/data/myapp",
+    map[string][]string{"version": {"2"}},
+)
+```
+
+### Raw response
+
+Use `ReadRaw` when you need access to the raw HTTP response (e.g. for streaming):
+
+```go
+func (c *Logical) ReadRaw(path string) (*Response, error)
+func (c *Logical) ReadRawWithContext(ctx context.Context, path string) (*Response, error)
+func (c *Logical) ReadRawWithDataWithContext(ctx context.Context, path string, data map[string][]string) (*Response, error)
+```
+
+<Note>
+Raw response functions do not apply the client-configured timeout. Use context timeouts explicitly when calling these methods.
+</Note>
+
+## Write
+
+Writes data to the given path. Maps to an HTTP `PUT` request.
+
+```go
+func (c *Logical) Write(path string, data map[string]interface{}) (*Secret, error)
+func (c *Logical) WriteWithContext(ctx context.Context, path string, data map[string]interface{}) (*Secret, error)
+```
+
+```go
+secret, err := client.Logical().Write("secret/data/myapp", map[string]interface{}{
+    "data": map[string]interface{}{
+        "username": "alice",
+        "password": "s3cr3t",
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+Some write operations return a `*Secret` (e.g. auth method logins, PKI certificate issuance). Others return `nil` on success (e.g. writing a KV secret). Check the Vault API documentation for the specific endpoint.
+
+### JSON merge patch
+
+To perform an HTTP PATCH with `application/merge-patch+json` content type:
+
+```go
+func (c *Logical) JSONMergePatch(ctx context.Context, path string, data map[string]interface{}) (*Secret, error)
+```
+
+## Delete
+
+Deletes the value at the given path. Maps to an HTTP `DELETE` request.
+
+```go
+func (c *Logical) Delete(path string) (*Secret, error)
+func (c *Logical) DeleteWithContext(ctx context.Context, path string) (*Secret, error)
+func (c *Logical) DeleteWithData(path string, data map[string][]string) (*Secret, error)
+func (c *Logical) DeleteWithDataWithContext(ctx context.Context, path string, data map[string][]string) (*Secret, error)
+```
+
+```go
+_, err := client.Logical().Delete("secret/data/myapp")
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+## List
+
+Lists keys at the given path. Internally sends `GET ?list=true`. Returns a `*Secret` whose `Data.keys` field contains the list of keys.
+
+```go
+func (c *Logical) List(path string) (*Secret, error)
+func (c *Logical) ListWithContext(ctx context.Context, path string) (*Secret, error)
+```
+
+```go
+secret, err := client.Logical().List("secret/metadata/")
+if err != nil {
+    log.Fatal(err)
+}
+if secret == nil {
+    fmt.Println("no keys found")
+    return
+}
+
+keys, ok := secret.Data["keys"].([]interface{})
+if !ok {
+    return
+}
+for _, key := range keys {
+    fmt.Println(key.(string))
+}
+```
+
+## Secret struct
+
+All logical operations return a `*Secret`:
+
+```go
+type Secret struct {
+    RequestID     string
+    LeaseID       string
+    LeaseDuration int
+    Renewable     bool
+    Data          map[string]interface{}
+    Warnings      []string
+    Auth          *SecretAuth
+    WrapInfo      *SecretWrapInfo
+}
+```
+
+- **`Data`** — the primary response payload, a generic `map[string]interface{}`.
+- **`Auth`** — populated on login responses; contains `ClientToken`, `Policies`, `LeaseDuration`, and `Renewable`.
+- **`WrapInfo`** — populated when response wrapping is requested; contains the wrapping `Token` and its `TTL`.
+- **`Warnings`** — non-fatal messages from the server.
+
+## Unwrapping
+
+To unwrap a wrapping token:
+
+```go
+func (c *Logical) Unwrap(wrappingToken string) (*Secret, error)
+func (c *Logical) UnwrapWithContext(ctx context.Context, wrappingToken string) (*Secret, error)
+```
+
+```go
+secret, err := client.Logical().Unwrap("hvs.wrapping-token")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(secret.Data)
+```

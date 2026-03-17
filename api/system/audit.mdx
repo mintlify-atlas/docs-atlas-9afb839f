@@ -1,0 +1,183 @@
+---
+title: '/sys/audit'
+description: 'API reference for /sys/audit endpoints to list, enable, and disable audit backends.'
+keywords: ['vault', 'sys/audit', 'audit backend', 'audit log', 'file', 'syslog']
+---
+
+Audit backends write a persistent log of all requests and responses. Vault requires at least one audit backend to be enabled to send audit logs. If all audit backends fail, Vault blocks all requests.
+
+## List audit backends
+
+Returns all enabled audit backends.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/audit`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/audit
+```
+
+```go Go SDK
+auditBackends, err := client.Logical().Read("sys/audit")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "file/": {
+    "type": "file",
+    "description": "File audit backend",
+    "options": {
+      "file_path": "/var/log/vault/audit.log",
+      "log_raw": "false",
+      "hmac_accessor": "true"
+    },
+    "local": false
+  }
+}
+```
+
+<ResponseField name="type" type="string">Audit backend type: `file`, `syslog`, or `socket`.</ResponseField>
+<ResponseField name="description" type="string">Human-readable description.</ResponseField>
+<ResponseField name="options" type="object">Backend-specific configuration options.</ResponseField>
+<ResponseField name="local" type="boolean">Whether this backend is local only and not replicated.</ResponseField>
+
+## Enable an audit backend
+
+Enables an audit backend at the given path.
+
+**Method:** `PUT`  
+**Path:** `/v1/sys/audit/:path`
+
+### Request body
+
+<ParamField body="type" type="string" required>
+  The type of audit backend: `file`, `syslog`, or `socket`.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Human-readable description.
+</ParamField>
+
+<ParamField body="options" type="object">
+  Backend-specific options. For the `file` type:
+  <Expandable title="file options">
+    <ParamField body="file_path" type="string" required>Path to the log file. Use `stdout` or `discard` for special values.</ParamField>
+    <ParamField body="log_raw" type="boolean" default="false">Log raw unencrypted data. Enable only for debugging.</ParamField>
+    <ParamField body="hmac_accessor" type="boolean" default="true">HMAC token accessor values in the log.</ParamField>
+    <ParamField body="mode" type="string" default="0600">File permission mode (octal string).</ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="local" type="boolean" default="false">
+  Mark this backend as local only (not replicated).
+</ParamField>
+
+<CodeGroup>
+```bash curl
+# Enable file audit backend
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{
+    "type": "file",
+    "description": "File audit log",
+    "options": {
+      "file_path": "/var/log/vault/audit.log"
+    }
+  }' \
+  http://127.0.0.1:8200/v1/sys/audit/file
+
+# Enable syslog audit backend
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request PUT \
+  --data '{
+    "type": "syslog",
+    "options": {
+      "tag": "vault",
+      "facility": "AUTH"
+    }
+  }' \
+  http://127.0.0.1:8200/v1/sys/audit/syslog
+```
+
+```go Go SDK
+_, err := client.Logical().Write("sys/audit/file", map[string]interface{}{
+    "type":        "file",
+    "description": "File audit log",
+    "options": map[string]interface{}{
+        "file_path": "/var/log/vault/audit.log",
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Disable an audit backend
+
+Disables the audit backend at the given path.
+
+**Method:** `DELETE`  
+**Path:** `/v1/sys/audit/:path`
+
+<Warning>
+If you disable your only audit backend, Vault will no longer write audit logs. Ensure another backend is enabled before removing the last one.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request DELETE \
+  http://127.0.0.1:8200/v1/sys/audit/file
+```
+
+```go Go SDK
+_, err := client.Logical().Delete("sys/audit/file")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Compute audit-log HMAC
+
+Computes the HMAC of a given string using the audit backend's hash function and salt. Useful for searching audit logs without exposing raw token values.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/audit-hash/:path`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{"input": "hvs.XXXXXXXX"}' \
+  http://127.0.0.1:8200/v1/sys/audit-hash/file
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "hash": "hmac-sha256:4a5e1e4b..."
+  }
+}
+```

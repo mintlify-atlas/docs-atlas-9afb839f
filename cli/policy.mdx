@@ -1,0 +1,165 @@
+---
+title: 'vault policy'
+description: 'Write, read, list, and delete Vault policies. Policies define what operations tokens are allowed to perform.'
+keywords: ['vault', 'policy', 'write', 'read', 'list', 'delete', 'HCL', 'ACL']
+---
+
+Vault policies are HCL or JSON documents that define what paths and operations a token is permitted to perform. The `vault policy` commands manage those documents.
+
+<Note>
+  Policy names are normalized to lowercase. The `default` and `root` policies are built-in and cannot be deleted.
+</Note>
+
+## Subcommands
+
+| Command | Description |
+|---|---|
+| [`vault policy write`](#vault-policy-write) | Upload a policy from a file or stdin |
+| [`vault policy read`](#vault-policy-read) | Print a policy's contents |
+| [`vault policy list`](#vault-policy-list) | List installed policies |
+| [`vault policy delete`](#vault-policy-delete) | Delete a policy |
+
+---
+
+## vault policy write
+
+### Usage
+
+```bash
+vault policy write [options] NAME PATH
+```
+
+### Description
+
+Uploads a policy named NAME from a local file at PATH or from stdin. If PATH is `-`, the policy is read from stdin. Policy names are automatically converted to lowercase.
+
+### Examples
+
+```bash
+# Upload a policy from a file
+vault policy write my-policy /tmp/policy.hcl
+# Success! Uploaded policy: my-policy
+
+# Upload a policy from stdin
+cat my-policy.hcl | vault policy write my-policy -
+
+# Write a policy inline using a heredoc
+vault policy write my-policy - <<EOF
+path "secret/data/my-app/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}
+EOF
+```
+
+### Policy format
+
+```hcl
+# Allow reading and listing secrets at a specific path
+path "secret/data/my-app/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}
+
+# Allow looking up the current token
+path "auth/token/lookup-self" {
+  capabilities = ["read"]
+}
+
+# Deny access to a sensitive path
+path "secret/data/admin/*" {
+  capabilities = ["deny"]
+}
+```
+
+Valid capabilities are: `create`, `read`, `update`, `delete`, `list`, `patch`, `sudo`, `deny`.
+
+---
+
+## vault policy read
+
+### Usage
+
+```bash
+vault policy read [options] [NAME]
+```
+
+### Description
+
+Prints the contents of the named policy. Returns an error if the policy does not exist.
+
+### Examples
+
+```bash
+vault policy read my-policy
+# path "secret/data/my-app/*" {
+#   capabilities = ["create", "read", "update", "delete", "list"]
+# }
+
+# Output as JSON
+vault policy read -format=json my-policy
+```
+
+---
+
+## vault policy list
+
+### Usage
+
+```bash
+vault policy list [options]
+```
+
+### Description
+
+Lists the names of all policies installed on the Vault server.
+
+### Examples
+
+```bash
+vault policy list
+# default
+# my-policy
+# root
+
+# List as JSON
+vault policy list -format=json
+# ["default","my-policy","root"]
+```
+
+---
+
+## vault policy delete
+
+### Usage
+
+```bash
+vault policy delete [options] NAME
+```
+
+### Description
+
+Deletes the named policy. All tokens associated with the policy are affected immediately: the policy is no longer enforced for those tokens at the next request.
+
+<Warning>
+  You cannot delete the `default` or `root` policies. These are built-in and required for Vault to operate.
+</Warning>
+
+### Examples
+
+```bash
+vault policy delete my-policy
+# Success! Deleted policy: my-policy
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault token" href="/cli/token" icon="key">
+    Create tokens with specific policies
+  </Card>
+  <Card title="vault auth" href="/cli/auth" icon="shield">
+    Configure auth methods that issue tokens
+  </Card>
+  <Card title="vault namespace" href="/cli/namespace" icon="folder">
+    Manage namespaces
+  </Card>
+</CardGroup>

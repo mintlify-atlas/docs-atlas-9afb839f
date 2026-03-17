@@ -1,0 +1,145 @@
+---
+title: 'vault server'
+description: 'Start a Vault server. Accepts a configuration file or directory and supports a dev mode for local testing.'
+keywords: ['vault', 'server', 'start', 'dev mode', 'configuration']
+---
+
+## Usage
+
+```bash
+vault server [options]
+```
+
+## Description
+
+Starts a Vault server that responds to API requests. By default, Vault starts in a sealed state. The cluster must be initialized with `vault operator init` before use, and each server must be unsealed with `vault operator unseal` before it can respond to requests.
+
+<Warning>
+  Do not run `-dev` mode in production. Dev mode uses in-memory storage and starts unsealed.
+</Warning>
+
+## Flags
+
+### Command options
+
+<ParamField name="-config" type="string">
+  Path to a configuration file or directory of configuration files. Can be specified multiple times. When a directory is given, all files ending in `.hcl` or `.json` are loaded.
+</ParamField>
+
+<ParamField name="-exit-on-core-shutdown" type="boolean" default="false">
+  Exit the server process if the Vault core shuts down.
+</ParamField>
+
+<ParamField name="-recovery" type="boolean" default="false">
+  Enable recovery mode. In recovery mode, Vault accepts a recovery token and exposes the `sys/raw` API to manipulate storage directly.
+</ParamField>
+
+<ParamField name="-experiment" type="string">
+  Name of an experiment to enable. Experiments are not suitable for production and may have backwards-incompatible API changes between releases. Can be specified multiple times. Also configurable via `VAULT_EXPERIMENTS` (comma-separated).
+</ParamField>
+
+<ParamField name="-pprof-dump-dir" type="string">
+  Directory where CPU and memory profiles are written. If unset, profiles are not written.
+</ParamField>
+
+### Logging options
+
+The server command inherits log-related flags from the shared configuration. These include `-log-level`, `-log-format`, and `-log-file`.
+
+### Dev options
+
+<ParamField name="-dev" type="boolean" default="false">
+  Enable development mode. Vault runs in-memory and starts unsealed. Not for production use.
+</ParamField>
+
+<ParamField name="-dev-tls" type="boolean" default="false">
+  Enable TLS development mode. Vault runs in-memory, starts unsealed, and generates a self-signed TLS certificate. Not for production use.
+</ParamField>
+
+<ParamField name="-dev-tls-cert-dir" type="string">
+  Directory where generated TLS files are written when `-dev-tls` is specified. Defaults to a temporary directory.
+</ParamField>
+
+<ParamField name="-dev-tls-san" type="string">
+  Additional Subject Alternative Name (DNS name or IP address) to include in the generated certificate when `-dev-tls` is used. Can be specified multiple times. The certificate always includes `localhost` and `127.0.0.1` by default.
+</ParamField>
+
+<ParamField name="-dev-root-token-id" type="string">
+  Initial root token for dev mode. Overrides `VAULT_DEV_ROOT_TOKEN_ID`.
+</ParamField>
+
+<ParamField name="-dev-listen-address" type="string" default="127.0.0.1:8200">
+  Address to bind to in dev mode. Overrides `VAULT_DEV_LISTEN_ADDRESS`.
+</ParamField>
+
+<ParamField name="-dev-no-store-token" type="boolean" default="false">
+  Do not persist the dev root token to the token helper. The token is only printed to stdout.
+</ParamField>
+
+## Examples
+
+<Steps>
+  <Step title="Start with a configuration file">
+    ```bash
+    vault server -config=/etc/vault/config.hcl
+    ```
+  </Step>
+  <Step title="Start with multiple configuration files">
+    ```bash
+    vault server -config=/etc/vault/config.hcl -config=/etc/vault/extra.hcl
+    ```
+  </Step>
+  <Step title="Start in dev mode">
+    ```bash
+    vault server -dev
+    # ==> Vault server configuration:
+    #
+    #              Api Address: http://127.0.0.1:8200
+    #                      Cgo: disabled
+    #          Cluster Address: https://127.0.0.1:8201
+    #    Environment Variables: ...
+    #               Go Version: go1.22.x
+    #               Listener 1: tcp (addr: "127.0.0.1:8200", ...)
+    #                Log Level: info
+    #                    Mlock: supported: true, enabled: false
+    #             Recovery Mode: false
+    #                   Storage: inmem
+    #                   Version: Vault v1.x.x
+    ```
+  </Step>
+  <Step title="Start in dev mode with a fixed root token">
+    ```bash
+    vault server -dev -dev-root-token-id="root"
+    ```
+  </Step>
+  <Step title="Start in dev TLS mode">
+    ```bash
+    vault server -dev-tls -dev-tls-cert-dir=/tmp/vault-tls
+    ```
+  </Step>
+</Steps>
+
+## Signals
+
+| Signal | Effect |
+|---|---|
+| `SIGINT` / `SIGTERM` | Graceful shutdown |
+| `SIGHUP` | Reload configuration files |
+| `SIGUSR2` | Dump goroutine stack trace to logs |
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault operator init" href="/cli/operator-init" icon="play">
+    Initialize a new Vault cluster
+  </Card>
+  <Card title="vault operator unseal" href="/cli/operator-unseal" icon="lock-open">
+    Unseal a Vault server
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check Vault seal and HA status
+  </Card>
+  <Card title="CLI overview" href="/cli/overview" icon="terminal">
+    Global flags available on all commands
+  </Card>
+</CardGroup>

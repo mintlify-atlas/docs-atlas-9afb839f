@@ -1,0 +1,156 @@
+---
+title: 'Registering plugins'
+description: 'Step-by-step guide to placing a plugin binary, verifying its SHA-256 hash, registering it in the Vault catalog, enabling it, and managing its lifecycle.'
+keywords: ['vault plugin register', 'plugin sha256', 'plugin catalog', 'plugin directory', 'vault secrets enable']
+---
+
+Before you can enable a plugin as a secrets engine or auth method, you must place the binary in Vault's plugin directory, compute its SHA-256 hash, and register it in the plugin catalog.
+
+<Steps>
+  <Step title="Configure the plugin directory">
+    Add `plugin_directory` to your Vault server configuration file:
+
+    ```hcl
+    plugin_directory = "/etc/vault/plugins"
+    ```
+
+    Restart or reload the Vault server after changing this setting. The directory must be readable by the Vault process and must not be writable by untrusted users.
+
+    <Warning>
+      Vault refuses to load a plugin from a directory that is world-writable or owned by a different user than the Vault process.
+    </Warning>
+  </Step>
+
+  <Step title="Place the plugin binary">
+    Copy your compiled plugin binary into the configured `plugin_directory`:
+
+    ```bash
+    cp vault-plugin-secrets-myplugin /etc/vault/plugins/
+    chmod 755 /etc/vault/plugins/vault-plugin-secrets-myplugin
+    ```
+  </Step>
+
+  <Step title="Compute the SHA-256 hash">
+    Vault verifies this hash every time it launches the plugin.
+
+    <Tabs>
+      <Tab title="Linux">
+        ```bash
+        sha256sum /etc/vault/plugins/vault-plugin-secrets-myplugin
+        ```
+      </Tab>
+      <Tab title="macOS">
+        ```bash
+        shasum -a 256 /etc/vault/plugins/vault-plugin-secrets-myplugin
+        ```
+      </Tab>
+    </Tabs>
+
+    Save the hash value; you will supply it to the register command.
+  </Step>
+
+  <Step title="Register the plugin">
+    Use `vault plugin register` to add the plugin to the catalog.
+
+    ```bash
+    vault plugin register \
+      -sha256=d3f0a8b7c2e1... \
+      -version=v1.0.0 \
+      secret \
+      my-plugin
+    ```
+
+    The positional arguments are `TYPE NAME`. `TYPE` is one of `auth`, `database`, or `secret`.
+
+    **Command flags:**
+
+    | Flag | Description |
+    |---|---|
+    | `-sha256=<hash>` | SHA-256 hex digest of the plugin binary. Required when registering from a binary. |
+    | `-version=<semver>` | Semantic version of the plugin (e.g. `v1.0.0`). Optional for binary registration; required for artifact registration. |
+    | `-command=<name>` | Command to execute. Defaults to the plugin name when `-sha256` is provided. |
+    | `-args=<arg>` | Extra arguments to pass to the plugin process. Repeatable. |
+    | `-env=<KEY=VALUE>` | Environment variables to set for the plugin process. Repeatable. |
+    | `-oci_image=<image>` | OCI container image to run instead of a local binary. |
+    | `-runtime=<name>` | Vault plugin runtime to use with OCI images. |
+    | `-download` | Enterprise only. Download the plugin from releases.hashicorp.com automatically. |
+
+    On success, Vault prints:
+
+    ```
+    Success! Registered plugin: my-plugin
+    ```
+  </Step>
+
+  <Step title="Enable the plugin">
+    Once registered, enable the plugin as a secrets engine or auth method:
+
+    ```bash
+    # Secrets engine
+    vault secrets enable -path=my-plugin my-plugin
+
+    # Auth method
+    vault auth enable -path=my-plugin my-plugin
+    ```
+  </Step>
+</Steps>
+
+## Registering multiple versions
+
+You can register the same plugin name with different versions and pin individual mounts to a specific version:
+
+```bash
+# Register v1.0.0
+vault plugin register -sha256=<hash-v1> -version=v1.0.0 secret my-plugin
+
+# Register v1.1.0
+vault plugin register -sha256=<hash-v1.1> -version=v1.1.0 secret my-plugin
+
+# Enable using v1.0.0
+vault secrets enable -plugin-version=v1.0.0 -path=my-plugin my-plugin
+```
+
+## Reloading a plugin
+
+To reload all running instances of a plugin (for example, after replacing the binary with a patched version):
+
+```bash
+vault plugin reload -plugin my-plugin
+```
+
+This restarts all plugin processes for that plugin name across all mounts. Vault verifies the updated binary's hash before launching the new process.
+
+<Tip>
+  You do not need to re-register the plugin before reloading, but you must re-register if you want to update the registered SHA-256 hash to match a new binary.
+</Tip>
+
+## Deregistering a plugin
+
+Deregistering removes the plugin from the catalog. Vault's deregister command is idempotent — if the plugin is not found, no error is returned.
+
+```bash
+# Deregister the unversioned plugin
+vault plugin deregister secret my-plugin
+
+# Deregister a specific version
+vault plugin deregister -version=v1.0.0 secret my-plugin
+```
+
+<Warning>
+  You cannot deregister a plugin that is currently enabled on a mount. Disable all mounts using the plugin first with `vault secrets disable <path>` or `vault auth disable <path>`.
+</Warning>
+
+Built-in plugins cannot be deregistered:
+
+```
+Error: Plugin "kv" (type: "secret") is a builtin plugin and cannot be deregistered
+```
+
+## Verifying plugin information
+
+```bash
+vault plugin info secret my-plugin
+vault plugin info -version=v1.0.0 secret my-plugin
+```
+
+This returns the registered SHA-256, command, arguments, version, and whether the plugin is built-in.

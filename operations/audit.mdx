@@ -1,0 +1,237 @@
+---
+title: 'Audit logging'
+description: 'Configure and manage Vault audit backends including file, syslog, and socket, plus log format, HMAC, and rotation.'
+keywords: ['audit', 'audit log', 'file', 'syslog', 'socket', 'hmac', 'log rotation']
+---
+
+# Audit logging
+
+Vault audit logging provides a tamper-evident record of every request and response processed by Vault. Audit logs are the primary mechanism for security teams to detect unauthorized access, meet compliance requirements, and investigate incidents.
+
+## What gets logged
+
+Vault logs **every** authenticated request and its response, including:
+
+- The operation (read, write, delete, list).
+- The path (e.g. `secret/data/myapp/config`).
+- The auth method and token metadata (accessor, policies, entity).
+- The request parameters and response data (with sensitive values HMAC'd).
+- The timestamp and client remote address.
+- Any error returned.
+
+Unauthenticated requests (such as login attempts that fail before authentication) are also logged.
+
+## Audit backends
+
+Vault supports three built-in audit backend types:
+
+<Tabs>
+  <Tab title="File">
+    Writes audit records as newline-delimited JSON to a file on disk.
+
+    ```bash
+    vault audit enable file file_path=/vault/logs/audit.log
+    ```
+
+    Options:
+
+    | Option | Default | Description |
+    |--------|---------|-------------|
+    | `file_path` | — | Absolute path to the log file. Required. Use `stdout` to write to standard output or `discard` to drop all events (for testing). |
+    | `mode` | `0600` | Unix file permission bits. Must not be executable. |
+    | `format` | `json` | Log format. Only `json` is supported. |
+    | `log_raw` | `false` | Log plaintext values instead of HMAC'd values. |
+    | `hmac_accessor` | `true` | HMAC token accessors in the log. |
+    | `prefix` | — | Prefix to prepend to each log line. |
+  </Tab>
+  <Tab title="Syslog">
+    Sends audit records to the local syslog daemon.
+
+    ```bash
+    vault audit enable syslog
+    ```
+
+    Options:
+
+    | Option | Default | Description |
+    |--------|---------|-------------|
+    | `facility` | `AUTH` | Syslog facility to use (e.g. `AUTH`, `LOCAL0`–`LOCAL7`). |
+    | `tag` | `vault` | Syslog tag identifying the log source. |
+    | `format` | `json` | Log format. |
+    | `log_raw` | `false` | Log plaintext values instead of HMAC'd values. |
+  </Tab>
+  <Tab title="Socket">
+    Sends audit records over a TCP or UDP socket to a remote log receiver.
+
+    ```bash
+    vault audit enable socket \
+      address=loghost.example.com:9000 \
+      socket_type=tcp
+    ```
+
+    Options:
+
+    | Option | Default | Description |
+    |--------|---------|-------------|
+    | `address` | — | Host:port of the remote socket. Required. |
+    | `socket_type` | `tcp` | Transport: `tcp` or `udp`. |
+    | `write_timeout` | `2s` | Maximum time to wait for a write to complete. |
+    | `format` | `json` | Log format. |
+    | `log_raw` | `false` | Log plaintext values instead of HMAC'd values. |
+  </Tab>
+</Tabs>
+
+## Audit log format (JSON)
+
+Each audit log entry is a single JSON object followed by a newline. The structure differs slightly for requests and responses.
+
+**Example request entry:**
+
+```json
+{
+  "time": "2024-10-28T10:00:00.000Z",
+  "type": "request",
+  "auth": {
+    "client_token": "hmac-sha256:...",
+    "accessor": "hmac-sha256:...",
+    "display_name": "approle",
+    "policies": ["default", "my-policy"],
+    "token_type": "service"
+  },
+  "request": {
+    "id": "abc123",
+    "operation": "read",
+    "mount_type": "kv",
+    "path": "secret/data/myapp/config",
+    "remote_address": "10.0.0.1"
+  }
+}
+```
+
+**Example response entry:**
+
+```json
+{
+  "time": "2024-10-28T10:00:00.001Z",
+  "type": "response",
+  "auth": {
+    "client_token": "hmac-sha256:...",
+    "policies": ["default", "my-policy"]
+  },
+  "request": {
+    "id": "abc123",
+    "operation": "read",
+    "path": "secret/data/myapp/config"
+  },
+  "response": {
+    "data": {
+      "username": "hmac-sha256:...",
+      "password": "hmac-sha256:..."
+    }
+  }
+}
+```
+
+## HMAC of sensitive fields
+
+Vault never logs sensitive values in plaintext. The client token, token accessor, and all request/response data fields are replaced with an **HMAC-SHA256** digest using a per-audit-backend salt.
+
+This means:
+- Audit logs cannot be used to reconstruct secret values.
+- You can still detect if the same token or secret value appears multiple times in the log (the HMAC is deterministic within a salt rotation period).
+- Use `vault audit hash <mount-path> <value>` to compute the HMAC of a known value and compare it against log entries.
+
+```bash
+vault audit hash file/ s.DEADBEEF
+```
+
+To disable HMAC and log raw values (not recommended in production):
+
+```bash
+vault audit enable file file_path=/vault/logs/audit.log log_raw=true
+```
+
+## Multiple audit backends
+
+You can enable more than one audit backend simultaneously:
+
+```bash
+vault audit enable -path=file1 file file_path=/vault/logs/audit.log
+vault audit enable -path=syslog1 syslog
+```
+
+<Warning>
+Vault requires **all** enabled audit backends to successfully log an event before it acknowledges the request. If any audit backend fails to write, Vault blocks the request and returns an error. This is intentional: it prevents Vault from processing requests that are not captured in the audit trail.
+
+Ensure all audit backends are reliably available. Monitor them closely in production.
+</Warning>
+
+Having multiple backends provides redundancy: if one fails, the other(s) must also fail before Vault is blocked.
+
+## Listing enabled audit backends
+
+```bash
+vault audit list
+```
+
+Output:
+
+```
+Path       Type    Description  Replication    Options
+----       ----    -----------  -----------    -------
+file/      file                 replicated     file_path=/vault/logs/audit.log
+syslog/    syslog               replicated
+```
+
+## Disabling an audit backend
+
+```bash
+vault audit disable file/
+```
+
+<Warning>
+Disabling the last audit backend while other backends are also being removed can leave Vault with no audit logging. Vault allows this but logs a warning. Always ensure at least one functioning audit backend is enabled in production.
+</Warning>
+
+## Log rotation
+
+The file audit backend supports log rotation. When Vault receives a `SIGHUP` signal, it reopens the audit log file:
+
+```bash
+# After log rotation tool (e.g. logrotate) renames the old file:
+kill -HUP $(cat /run/vault/vault.pid)
+```
+
+This causes the file backend to close and reopen the file at the configured path, picking up the new (empty) file created by the log rotation tool.
+
+**Example logrotate configuration:**
+
+```
+/vault/logs/audit.log {
+  daily
+  rotate 7
+  compress
+  missingok
+  notifempty
+  postrotate
+    kill -HUP $(cat /run/vault/vault.pid) 2>/dev/null || true
+  endscript
+}
+```
+
+The syslog backend does not require manual rotation — syslogd handles that. The socket backend does not support rotation (it is a live network connection).
+
+## Enabling audit in production: recommended setup
+
+```bash
+# Primary: write to a local file with restricted permissions
+vault audit enable file \
+  file_path=/vault/logs/audit.log
+
+# Secondary: also forward to syslog for centralized log aggregation
+vault audit enable syslog \
+  facility=LOCAL0 \
+  tag=vault
+```
+
+Combining file and syslog backends gives you local retention plus centralized aggregation. Monitor both backends and alert if either becomes unavailable.

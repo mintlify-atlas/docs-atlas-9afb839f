@@ -1,0 +1,206 @@
+---
+title: 'Vault Proxy overview'
+description: 'Vault Proxy is a stateless request-forwarding daemon that reduces connection load on the Vault server and can optionally handle auto-auth and caching.'
+keywords: ['vault proxy', 'request forwarding', 'api proxy', 'connection load', 'tls termination']
+---
+
+Vault Proxy is a stateless reverse proxy for the Vault API. It forwards incoming requests from local clients to a Vault server, optionally injecting an auto-auth token and caching responses. Unlike Vault Agent, Vault Proxy has no template rendering or exec capabilities — it is purpose-built for API proxying.
+
+<Note>
+  Vault Proxy was introduced to take over the API proxy functionality that was previously part of Vault Agent. If you have a `listener` block in an existing Vault Agent config, plan to migrate it to a dedicated Vault Proxy process.
+</Note>
+
+## Vault Proxy vs Vault Agent
+
+| Feature | Vault Agent | Vault Proxy |
+|---|---|---|
+| Auto-auth | Yes | Yes |
+| Token sinks | Yes | Yes |
+| Template rendering | Yes | No |
+| Env-variable injection | Yes | No |
+| API request forwarding | Deprecated | Yes |
+| Static secret cache | No | Yes |
+| Dynamic secret cache | Yes | Yes |
+
+Use Vault Agent when you need template rendering or environment-variable injection. Use Vault Proxy when you only need request forwarding, connection multiplexing, or local caching.
+
+## Use cases
+
+<CardGroup cols={2}>
+  <Card title="Reduce connection load" icon="server">
+    Multiple local processes connect to the proxy over a Unix socket instead of opening individual TLS connections to the Vault cluster.
+  </Card>
+  <Card title="Enforce mTLS locally" icon="shield">
+    Terminate TLS between the proxy and Vault centrally, allowing local clients to use plain HTTP.
+  </Card>
+  <Card title="Cache responses" icon="database">
+    The proxy caches leased secrets in memory so repeated reads do not hit the Vault server.
+  </Card>
+  <Card title="Inject auto-auth token" icon="key">
+    When `use_auto_auth_token` is set, the proxy stamps outgoing requests with the token it acquired automatically.
+  </Card>
+</CardGroup>
+
+## Configuration
+
+Vault Proxy uses the same HCL format as Vault Agent but with a smaller set of blocks. Start it with:
+
+```bash
+vault proxy -config=/etc/vault/proxy.hcl
+```
+
+Useful flags:
+
+| Flag | Description |
+|---|---|
+| `-config=<path>` | Path to a config file. Repeat to merge multiple files. |
+| `-exit-after-auth` | Exit after the first successful auth. |
+| `-log-level=<level>` | Override the log level. |
+| `-log-format=<format>` | Override the log format: `standard` or `json`. |
+
+Send `SIGHUP` to reload the log level and TLS certificates without restarting.
+
+## Proxy configuration example
+
+```hcl
+vault {
+  address = "https://vault.example.com:8200"
+  ca_cert = "/etc/ssl/certs/vault-ca.pem"
+
+  retry {
+    num_retries = 5
+  }
+}
+
+auto_auth {
+  method "kubernetes" {
+    config {
+      role = "my-service"
+    }
+  }
+
+  sink "file" {
+    config {
+      path = "/run/vault/token"
+    }
+  }
+}
+
+api_proxy {
+  use_auto_auth_token = true
+  enforce_consistency = "always"
+  when_inconsistent   = "retry"
+}
+
+cache {
+  cache_static_secrets              = true
+  disable_caching_dynamic_secrets   = false
+}
+
+listener "tcp" {
+  address     = "127.0.0.1:8200"
+  tls_disable = true
+}
+
+log_level  = "info"
+log_format = "json"
+pid_file   = "/run/vault-proxy.pid"
+```
+
+## `vault` block
+
+Identical to the Vault Agent `vault` block. Configures the address, TLS, namespace, and retry settings for the upstream Vault server. See the [Agent configuration reference](/agent/configuration#vault-block) for all fields.
+
+## `auto_auth` block
+
+Optional. When present, the proxy authenticates to Vault automatically and optionally injects the resulting token into proxied requests via `api_proxy.use_auto_auth_token`.
+
+The block structure is identical to Vault Agent's `auto_auth`. Supported method types include `kubernetes`, `approle`, `aws`, `azure`, `cert`, `gcp`, `jwt`, `ldap`, `token_file`, and others.
+
+```hcl
+auto_auth {
+  method "approle" {
+    config {
+      role_id_file_path   = "/etc/vault/role-id"
+      secret_id_file_path = "/etc/vault/secret-id"
+    }
+  }
+
+  sink "file" {
+    config {
+      path = "/run/vault/token"
+    }
+  }
+}
+```
+
+## `api_proxy` block
+
+Controls how the proxy forwards requests and handles the auto-auth token.
+
+```hcl
+api_proxy {
+  use_auto_auth_token = true   # true | false | "force"
+  enforce_consistency = "always"
+  when_inconsistent   = "retry"
+}
+```
+
+| Key | Type | Description |
+|---|---|---|
+| `use_auto_auth_token` | bool/string | Attach the auto-auth token to proxied requests. `"force"` overrides any `X-Vault-Token` header sent by the client. |
+| `enforce_consistency` | string | `"always"` or `"never"`. Require read-after-write consistency. |
+| `when_inconsistent` | string | `"fail"`, `"retry"`, or `"forward"`. Action when a stale read is detected. |
+| `prepend_configured_namespace` | bool | Prepend the configured namespace to all proxied requests. |
+
+## `cache` block
+
+Enables the in-memory cache for proxied responses. Requires at least one `listener` block.
+
+```hcl
+cache {
+  cache_static_secrets            = true
+  disable_caching_dynamic_secrets = false
+
+  persist "kubernetes" {
+    path = "/vault/proxy-cache"
+  }
+}
+```
+
+| Key | Type | Description |
+|---|---|---|
+| `cache_static_secrets` | bool | Cache KV v2 and other static secrets. Also starts the static secret cache updater subsystem, which uses event streaming to keep cached values fresh. |
+| `disable_caching_dynamic_secrets` | bool | Disable caching of leased (dynamic) secrets. Default: `false` (caching enabled). |
+
+<Info>
+  When `cache_static_secrets = true` is set, Vault Proxy subscribes to Vault's event stream to receive push notifications when a cached static secret changes, avoiding the need to poll.
+</Info>
+
+## `listener` block
+
+Defines the local address where clients connect.
+
+```hcl
+listener "tcp" {
+  address     = "127.0.0.1:8200"
+  tls_disable = true
+}
+```
+
+You can also use a Unix domain socket to eliminate network overhead:
+
+```hcl
+listener "unix" {
+  address = "/run/vault-proxy.sock"
+  socket_mode  = "0660"
+  socket_user  = "vault"
+  socket_group = "app"
+}
+```
+
+Then point clients at the socket:
+
+```bash
+export VAULT_ADDR="unix:///run/vault-proxy.sock"
+```

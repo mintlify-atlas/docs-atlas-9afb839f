@@ -1,0 +1,135 @@
+---
+title: 'vault lease'
+description: 'Look up, renew, and revoke secret leases in Vault.'
+keywords: ['vault', 'lease', 'renew', 'revoke', 'lookup', 'ttl']
+---
+
+Every dynamic secret produced by Vault is associated with a lease. The `vault lease` commands manage those leases: looking up information, extending them, and revoking them.
+
+## Subcommands
+
+| Command | Description |
+|---|---|
+| [`vault lease lookup`](#vault-lease-lookup) | Look up lease information |
+| [`vault lease renew`](#vault-lease-renew) | Renew a lease |
+| [`vault lease revoke`](#vault-lease-revoke) | Revoke leases |
+
+---
+
+## vault lease lookup
+
+### Usage
+
+```bash
+vault lease lookup ID
+```
+
+### Description
+
+Looks up information about a secret lease by its full lease ID. Returns the remaining TTL, whether the lease is renewable, and other metadata.
+
+### Examples
+
+```bash
+vault lease lookup database/creds/readonly/2f6a614c-4aa2-7b19-bd73-6369aa033ae5
+# Key             Value
+# ---             -----
+# expire_time     2024-01-01T01:00:00Z
+# id              database/creds/readonly/2f6a614c-...
+# issue_time      2024-01-01T00:00:00Z
+# last_renewal    n/a
+# renewable       true
+# ttl             59m49s
+```
+
+---
+
+## vault lease renew
+
+### Usage
+
+```bash
+vault lease renew [options] ID
+```
+
+### Description
+
+Renews the lease on a secret, extending the time before it is revoked. The lease ID is the full path returned when the secret was created. Renewal fails if the secret is not renewable, has already been revoked, or has reached its maximum TTL.
+
+### Flags
+
+<ParamField name="-increment" type="duration" default="0">
+  Request a specific increment in seconds. Vault is not required to honor this request.
+</ParamField>
+
+### Examples
+
+```bash
+# Renew a lease
+vault lease renew database/creds/readonly/2f6a614c-4aa2-7b19-bd73-6369aa033ae5
+
+# Renew with a specific increment
+vault lease renew -increment=1h database/creds/readonly/2f6a614c-...
+```
+
+---
+
+## vault lease revoke
+
+### Usage
+
+```bash
+vault lease revoke [options] ID
+```
+
+### Description
+
+Revokes secrets by their lease ID. By default, revocation is asynchronous: Vault queues the request and retries on failure, including across restarts. Use `-sync` to force synchronous revocation.
+
+Use `-prefix` to revoke all leases whose ID starts with the given prefix.
+
+### Flags
+
+<ParamField name="-force" type="boolean" default="false">
+  Delete the lease from Vault even if the secret engine revocation fails. Intended for recovery situations where the underlying secret was manually removed. Requires `-prefix`. Alias: `-f`.
+</ParamField>
+
+<ParamField name="-prefix" type="boolean" default="false">
+  Treat the ID as a path-matched prefix. Can revoke multiple leases simultaneously.
+</ParamField>
+
+<ParamField name="-sync" type="boolean" default="false">
+  Force synchronous revocation. On failure, the caller is responsible for retrying.
+</ParamField>
+
+### Examples
+
+```bash
+# Revoke a single lease (asynchronous by default)
+vault lease revoke database/creds/readonly/2f6a614c-...
+# All revocation operations queued successfully!
+
+# Revoke all leases for a role (synchronous)
+vault lease revoke -prefix -sync aws/creds/deploy
+# Success! Revoked any leases with prefix: aws/creds/deploy
+
+# Force-delete leases even if the engine fails
+vault lease revoke -force -prefix consul/creds
+# Warning! Force-removing leases can cause Vault to become out of sync with secret engines!
+# Success! Force revoked any leases with prefix: consul/creds
+```
+
+<Warning>
+  Using `-force` removes lease records from Vault without calling the secret engine's revoke function. Use this only in recovery scenarios where the underlying resource has already been deleted.
+</Warning>
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault secrets" href="/cli/secrets" icon="database">
+    Manage secrets engines
+  </Card>
+  <Card title="vault token renew" href="/cli/token" icon="key">
+    Renew a token lease
+  </Card>
+</CardGroup>

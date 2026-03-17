@@ -1,0 +1,122 @@
+---
+title: 'Kubernetes auth method'
+description: 'The Kubernetes auth method lets pods authenticate to Vault using their Kubernetes service account JWT.'
+keywords: ['vault', 'kubernetes', 'auth', 'service account', 'jwt', 'pod']
+---
+
+The Kubernetes auth method allows pods running in a Kubernetes cluster to authenticate to Vault using the service account JWT that Kubernetes automatically mounts into every pod. No static credentials are needed.
+
+## Enable the method
+
+```bash
+vault auth enable kubernetes
+```
+
+## Configure the method
+
+Vault needs to know how to reach the Kubernetes API server and how to verify service account JWTs.
+
+```bash
+vault write auth/kubernetes/config \
+  kubernetes_host=https://kubernetes.default.svc \
+  kubernetes_ca_cert=@/var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+  token_reviewer_jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token
+```
+
+| Parameter | Description |
+|---|---|
+| `kubernetes_host` | URL of the Kubernetes API server. |
+| `kubernetes_ca_cert` | PEM-encoded CA certificate of the Kubernetes API server. |
+| `token_reviewer_jwt` | JWT of a service account with permission to call the `TokenReview` API. Vault uses this to validate incoming JWTs. If omitted, Vault uses its own service account JWT. |
+| `issuer` | JWT issuer claim. Defaults to `https://kubernetes.default.svc.cluster.local`. |
+| `disable_iss_validation` | Disable issuer validation. Useful when running multiple clusters. |
+
+<Tip>
+  When Vault itself runs inside Kubernetes, you can omit `kubernetes_ca_cert` and `token_reviewer_jwt`. Vault reads them from the pod's mounted service account automatically.
+</Tip>
+
+## Create a role
+
+Roles map Kubernetes service accounts and namespaces to Vault policies:
+
+```bash
+vault write auth/kubernetes/role/my-role \
+  bound_service_account_names=my-app-sa \
+  bound_service_account_namespaces=default,production \
+  token_policies=default,my-app-policy \
+  token_ttl=1h
+```
+
+### Role parameters
+
+| Parameter | Description |
+|---|---|
+| `bound_service_account_names` | Kubernetes service account name(s) allowed to authenticate. Use `*` to allow any. |
+| `bound_service_account_namespaces` | Namespace(s) the service accounts must be in. Use `*` to allow any. |
+| `token_policies` | Policies to attach to the issued token. |
+| `token_ttl` | Default TTL for issued tokens. |
+| `token_max_ttl` | Maximum lifetime for issued tokens. |
+| `audience` | Audience claim expected in the JWT. Leave unset to accept any audience. |
+
+<Info>
+  Using `*` for `bound_service_account_names` or namespaces reduces security. Scope roles as narrowly as possible.
+</Info>
+
+## Authenticate from a pod
+
+Inside a pod, the service account JWT is mounted at `/var/run/secrets/kubernetes.io/serviceaccount/token`.
+
+<Steps>
+  <Step title="Read the service account JWT">
+    ```bash
+    JWT=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+    ```
+  </Step>
+  <Step title="Send the JWT to Vault">
+    ```bash
+    vault write auth/kubernetes/login \
+      role=my-role \
+      jwt="$JWT"
+    ```
+
+    Or via the API:
+
+    ```bash
+    curl --request POST \
+      --data "{\"role\":\"my-role\",\"jwt\":\"$JWT\"}" \
+      https://vault.example.com/v1/auth/kubernetes/login
+    ```
+  </Step>
+</Steps>
+
+## Using projected service account tokens
+
+Kubernetes supports projected service account tokens with configurable audiences and expiry. These tokens are more secure than the default long-lived tokens.
+
+Create a pod spec with a projected token:
+
+```hcl
+volumes:
+- name: vault-token
+  projected:
+    sources:
+    - serviceAccountToken:
+        path: vault-token
+        expirationSeconds: 7200
+        audience: vault
+```
+
+Configure the Vault role to expect this audience:
+
+```bash
+vault write auth/kubernetes/role/my-role \
+  bound_service_account_names=my-app-sa \
+  bound_service_account_namespaces=default \
+  audience=vault \
+  token_policies=my-app-policy \
+  token_ttl=1h
+```
+
+## Vault Agent and the Vault Secrets Operator
+
+For production workloads, consider using [Vault Agent](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent) or the [Vault Secrets Operator](https://developer.hashicorp.com/vault/docs/platform/k8s/vso) instead of managing authentication manually. Both tools use the Kubernetes auth method internally and handle token renewal automatically.

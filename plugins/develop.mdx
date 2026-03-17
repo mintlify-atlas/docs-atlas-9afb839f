@@ -1,0 +1,320 @@
+---
+title: 'Developing custom plugins'
+description: 'Build a custom Vault plugin using the Vault SDK, implementing the logical.Backend interface with the sdk/framework helper package.'
+keywords: ['vault plugin sdk', 'logical.Backend', 'framework.Backend', 'custom plugin', 'plugin development', 'secrets engine', 'auth method']
+---
+
+Vault plugins are standalone Go binaries that implement the `logical.Backend` interface from `github.com/hashicorp/vault/sdk`. The SDK handles all gRPC transport, TLS, and multiplexing details so you can focus on your plugin's logic.
+
+## Prerequisites
+
+- Go 1.21 or later
+- Access to a Vault server or `vault server -dev` for testing
+- A directory configured as `plugin_directory` in your Vault server config
+
+## Module setup
+
+```bash
+go mod init github.com/your-org/vault-plugin-secrets-myplugin
+go get github.com/hashicorp/vault/sdk
+```
+
+## The `logical.Backend` interface
+
+All plugins must implement `logical.Backend`, defined in `sdk/logical/logical.go`:
+
+```go
+type Backend interface {
+    Initialize(context.Context, *InitializationRequest) error
+    HandleRequest(context.Context, *Request) (*Response, error)
+    SpecialPaths() *Paths
+    System() SystemView
+    Logger() log.Logger
+    HandleExistenceCheck(context.Context, *Request) (bool, bool, error)
+    Cleanup(context.Context)
+    InvalidateKey(context.Context, string)
+    Setup(context.Context, *BackendConfig) error
+    Type() BackendType
+}
+```
+
+The factory function that Vault calls to instantiate your backend has the signature defined in `sdk/logical/logical.go`:
+
+```go
+type Factory func(context.Context, *BackendConfig) (Backend, error)
+```
+
+## Using `sdk/framework.Backend`
+
+Implementing `logical.Backend` directly is verbose. The `sdk/framework` package provides `framework.Backend`, a concrete implementation that handles routing, field validation, and help text. You embed it and declare paths declaratively.
+
+### Secrets engine example
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "os"
+
+    "github.com/hashicorp/vault/sdk/framework"
+    "github.com/hashicorp/vault/sdk/logical"
+    "github.com/hashicorp/vault/sdk/plugin"
+)
+
+func main() {
+    if err := plugin.ServeMultiplex(&plugin.ServeOpts{
+        BackendFactoryFunc: Factory,
+    }); err != nil {
+        fmt.Fprintln(os.Stderr, err)
+        os.Exit(1)
+    }
+}
+
+func Factory(ctx context.Context, conf *logical.BackendConfig) (logical.Backend, error) {
+    b := &backend{}
+    b.Backend = &framework.Backend{
+        Help:        "My custom secrets engine.",
+        BackendType: logical.TypeLogical,
+        Paths: framework.PathAppend(
+            b.paths(),
+        ),
+    }
+    if err := b.Setup(ctx, conf); err != nil {
+        return nil, err
+    }
+    return b, nil
+}
+
+type backend struct {
+    *framework.Backend
+}
+
+func (b *backend) paths() []*framework.Path {
+    return []*framework.Path{
+        {
+            Pattern: "config",
+            Fields: map[string]*framework.FieldSchema{
+                "ttl": {
+                    Type:        framework.TypeDurationSecond,
+                    Description: "Default TTL for credentials.",
+                },
+            },
+            Operations: map[logical.Operation]framework.OperationHandler{
+                logical.ReadOperation:   &framework.PathOperation{Callback: b.handleConfigRead},
+                logical.UpdateOperation: &framework.PathOperation{Callback: b.handleConfigWrite},
+            },
+        },
+        {
+            Pattern: "creds/" + framework.GenericNameRegex("name"),
+            Fields: map[string]*framework.FieldSchema{
+                "name": {
+                    Type:        framework.TypeString,
+                    Description: "Name of the credential.",
+                },
+            },
+            Operations: map[logical.Operation]framework.OperationHandler{
+                logical.ReadOperation: &framework.PathOperation{Callback: b.handleCredsRead},
+            },
+        },
+    }
+}
+
+func (b *backend) handleConfigRead(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+    return &logical.Response{
+        Data: map[string]interface{}{
+            "ttl": "1h",
+        },
+    }, nil
+}
+
+func (b *backend) handleConfigWrite(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+    ttl := d.Get("ttl")
+    entry, err := logical.StorageEntryJSON("config", map[string]interface{}{"ttl": ttl})
+    if err != nil {
+        return nil, err
+    }
+    return nil, req.Storage.Put(ctx, entry)
+}
+
+func (b *backend) handleCredsRead(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+    name := d.Get("name").(string)
+    return &logical.Response{
+        Data: map[string]interface{}{
+            "username": name + "-user",
+            "password": "s3cr3t",
+        },
+    }, nil
+}
+```
+
+### Auth method example
+
+```go
+func Factory(ctx context.Context, conf *logical.BackendConfig) (logical.Backend, error) {
+    b := &backend{}
+    b.Backend = &framework.Backend{
+        Help:        "My custom auth method.",
+        BackendType: logical.TypeCredential, // TypeCredential for auth methods
+        Paths: []*framework.Path{
+            {
+                Pattern: "login",
+                Fields: map[string]*framework.FieldSchema{
+                    "token": {
+                        Type:        framework.TypeString,
+                        Description: "Custom token to validate.",
+                    },
+                },
+                Operations: map[logical.Operation]framework.OperationHandler{
+                    logical.UpdateOperation: &framework.PathOperation{Callback: b.handleLogin},
+                },
+            },
+        },
+        AuthRenew: framework.LeaseExtend(0, 0, nil),
+    }
+    if err := b.Setup(ctx, conf); err != nil {
+        return nil, err
+    }
+    return b, nil
+}
+
+func (b *backend) handleLogin(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+    token := d.Get("token").(string)
+    if token != "valid-token" {
+        return logical.ErrorResponse("invalid token"), nil
+    }
+    return &logical.Response{
+        Auth: &logical.Auth{
+            Policies:    []string{"default"},
+            DisplayName: "my-plugin-login",
+            LeaseOptions: logical.LeaseOptions{
+                TTL:       1 * time.Hour,
+                Renewable: true,
+            },
+        },
+    }, nil
+}
+```
+
+## Key SDK types
+
+### `framework.Path`
+
+Defined in `sdk/framework/path.go`. Each `Path` maps a URL pattern to a set of operation handlers.
+
+| Field | Type | Description |
+|---|---|---|
+| `Pattern` | string | Regular expression (anchored automatically). Use `framework.GenericNameRegex("name")` for named path captures. |
+| `Fields` | `map[string]*FieldSchema` | Input field definitions and validation. |
+| `Operations` | `map[logical.Operation]OperationHandler` | Handlers for `ReadOperation`, `UpdateOperation`, `DeleteOperation`, `ListOperation`, etc. |
+| `HelpSynopsis` | string | One-line help text. |
+| `HelpDescription` | string | Extended help text. |
+
+### `framework.FieldSchema` field types
+
+`framework.TypeString`, `framework.TypeInt`, `framework.TypeBool`, `framework.TypeDurationSecond`, `framework.TypeStringSlice`, `framework.TypeMap`, and others.
+
+### `logical.Request` and `logical.Response`
+
+All handler callbacks receive `*logical.Request` (containing `Storage`, `Auth`, `Data`, `Path`, `Operation`, and HTTP headers) and return `*logical.Response` (containing `Data`, `Auth`, `Secret`, `Warnings`, and `IsError`).
+
+## Database plugin interface
+
+Database plugins implement the interface in `sdk/database/dbplugin`. The key types are `Database` and `DatabaseConfig`. Register the plugin factory with `dbplugin.Serve` or `dbplugin.ServeMultiplex`:
+
+```go
+import "github.com/hashicorp/vault/sdk/database/dbplugin/v5"
+
+func main() {
+    dbplugin.ServeMultiplex(New)
+}
+
+func New() (interface{}, error) {
+    db := &MyDB{}
+    return dbplugin.NewDatabaseErrorSanitizerMiddleware(db, db.secretValues), nil
+}
+```
+
+Your struct must implement `dbplugin.Database`, which includes `Initialize`, `NewUser`, `UpdateUser`, `DeleteUser`, `Type`, and `Close`.
+
+## Plugin entry point (`plugin.Serve`)
+
+The `plugin.Serve` and `plugin.ServeMultiplex` functions in `sdk/plugin/serve.go` start the gRPC server that Vault connects to:
+
+```go
+// Single-mount plugin
+plugin.Serve(&plugin.ServeOpts{
+    BackendFactoryFunc: Factory,
+})
+
+// Multiplexed plugin (recommended for v5 protocol)
+plugin.ServeMultiplex(&plugin.ServeOpts{
+    BackendFactoryFunc: Factory,
+})
+```
+
+Use `ServeMultiplex` when your plugin supports protocol version 5. It allows Vault to share a single plugin process across multiple mounts of the same plugin, reducing resource consumption.
+
+## Building and installing
+
+```bash
+# Build for the target OS/architecture
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -o vault-plugin-secrets-myplugin .
+
+# Copy to the plugin directory
+cp vault-plugin-secrets-myplugin /etc/vault/plugins/
+
+# Register and enable
+vault plugin register \
+  -sha256=$(sha256sum /etc/vault/plugins/vault-plugin-secrets-myplugin | cut -d ' ' -f1) \
+  -version=v1.0.0 \
+  secret \
+  my-plugin
+
+vault secrets enable -path=my-plugin my-plugin
+```
+
+## Testing
+
+The `sdk/logical/testing.go` and `sdk/framework` packages provide helpers for unit and integration testing.
+
+```go
+import (
+    "testing"
+
+    "github.com/hashicorp/vault/sdk/logical"
+)
+
+func TestBackend(t *testing.T) {
+    b, storage := getTestBackend(t)
+
+    req := &logical.Request{
+        Operation: logical.ReadOperation,
+        Path:      "config",
+        Storage:   storage,
+    }
+    resp, err := b.HandleRequest(context.Background(), req)
+    if err != nil || resp.IsError() {
+        t.Fatalf("read config failed: err=%v resp=%v", err, resp)
+    }
+}
+
+func getTestBackend(t *testing.T) (logical.Backend, logical.Storage) {
+    t.Helper()
+    storage := &logical.InmemStorage{}
+    conf := &logical.BackendConfig{StorageView: storage}
+    b, err := Factory(context.Background(), conf)
+    if err != nil {
+        t.Fatal(err)
+    }
+    return b, storage
+}
+```
+
+For integration tests against a real Vault process, use `vault.TestCoreWithPluginDir` from the `vault` package to start a test Vault core with your plugin directory pre-configured.
+
+<Tip>
+  Keep your plugin binary statically linked (`CGO_ENABLED=0`) whenever possible. Dynamic linking against system libraries can cause hash mismatches across different host environments.
+</Tip>

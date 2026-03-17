@@ -1,0 +1,129 @@
+---
+title: 'vault namespace'
+description: 'Create and list namespaces. Namespaces provide isolated environments within a single Vault cluster (Vault Enterprise).'
+keywords: ['vault', 'namespace', 'create', 'list', 'enterprise', 'multi-tenant']
+---
+
+Namespaces enable multi-tenancy within a single Vault cluster by providing isolated environments with their own auth methods, secrets engines, and policies. The `vault namespace` commands manage those namespaces.
+
+<Note>
+  Namespaces are a Vault Enterprise feature. These commands are not available in Vault Community Edition.
+</Note>
+
+## Subcommands
+
+| Command | Description |
+|---|---|
+| [`vault namespace create`](#vault-namespace-create) | Create a child namespace |
+| [`vault namespace list`](#vault-namespace-list) | List child namespaces |
+
+---
+
+## vault namespace create
+
+### Usage
+
+```bash
+vault namespace create [options] PATH
+```
+
+### Description
+
+Creates a child namespace relative to the namespace specified by `VAULT_NAMESPACE` or the `-namespace` flag. The new namespace is accessible at `<parent>/<PATH>/`.
+
+### Flags
+
+<ParamField name="-custom-metadata" type="string">
+  Arbitrary `key=value` metadata to describe the namespace. Can be specified multiple times.
+</ParamField>
+
+Also accepts `-field` and `-format` output flags.
+
+### Examples
+
+```bash
+# Create a top-level namespace
+vault namespace create ns1
+
+# Create a nested namespace under ns1
+vault namespace create -namespace=ns1 ns2
+
+# Create a namespace with custom metadata
+vault namespace create \
+  -custom-metadata=team=platform \
+  -custom-metadata=env=production \
+  platform-prod
+```
+
+---
+
+## vault namespace list
+
+### Usage
+
+```bash
+vault namespace list [options]
+```
+
+### Description
+
+Lists child namespaces under the current namespace. Use `VAULT_NAMESPACE` or `-namespace` to set the parent context.
+
+### Flags
+
+<ParamField name="-detailed" type="boolean" default="false">
+  Print detailed information including namespace IDs.
+</ParamField>
+
+### Examples
+
+```bash
+# List all top-level namespaces
+vault namespace list
+# Keys
+# ----
+# ns1/
+# ns2/
+# platform-prod/
+
+# List namespaces under ns1
+vault namespace list -namespace=ns1
+
+# List with detailed output
+vault namespace list -detailed
+```
+
+## Working with namespaces
+
+You can target a specific namespace for any Vault command by setting `VAULT_NAMESPACE` or using the `-namespace` flag:
+
+```bash
+# Set the namespace for an entire session
+export VAULT_NAMESPACE=ns1
+vault secrets list
+
+# Target a namespace for a single command
+vault kv get -namespace=ns1 -mount=secret foo
+```
+
+To return to the root namespace, unset the variable or pass an empty string:
+
+```bash
+unset VAULT_NAMESPACE
+# or
+vault secrets list -namespace=""
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault policy" href="/cli/policy" icon="shield-check">
+    Manage policies within a namespace
+  </Card>
+  <Card title="vault auth" href="/cli/auth" icon="shield">
+    Manage auth methods within a namespace
+  </Card>
+  <Card title="CLI overview" href="/cli/overview" icon="terminal">
+    The -namespace global flag
+  </Card>
+</CardGroup>

@@ -1,0 +1,177 @@
+---
+title: 'vault audit'
+description: 'Enable, disable, and list audit devices. Audit devices write a log of every request and response to Vault.'
+keywords: ['vault', 'audit', 'enable', 'disable', 'list', 'logging', 'compliance']
+---
+
+Audit devices capture every authenticated request to and response from Vault. They are an important component for security compliance. The `vault audit` commands manage those devices.
+
+<Note>
+  If any audit device is enabled, Vault requires at least one audit device to successfully log a request before completing it. If all audit devices fail, Vault refuses the request to ensure no unaudited operations occur.
+</Note>
+
+## Subcommands
+
+| Command | Description |
+|---|---|
+| [`vault audit enable`](#vault-audit-enable) | Enable an audit device |
+| [`vault audit disable`](#vault-audit-disable) | Disable an audit device |
+| [`vault audit list`](#vault-audit-list) | List enabled audit devices |
+
+---
+
+## vault audit enable
+
+### Usage
+
+```bash
+vault audit enable [options] TYPE [CONFIG K=V...]
+```
+
+### Description
+
+Enables an audit device at a given path. Additional configuration is passed as `key=value` pairs after the TYPE. The available configuration options differ by TYPE.
+
+Built-in audit device types:
+
+| Type | Description |
+|---|---|
+| `file` | Writes audit logs to a file on disk |
+| `syslog` | Writes audit logs to syslog |
+| `socket` | Writes audit logs to a TCP, UDP, or Unix socket |
+
+### Flags
+
+<ParamField name="-description" type="string">
+  Human-friendly description for this audit device.
+</ParamField>
+
+<ParamField name="-path" type="string">
+  Path where the audit device is accessible. Must be unique across all audit devices. Defaults to the TYPE.
+</ParamField>
+
+<ParamField name="-local" type="boolean" default="false">
+  Mark the audit device as local-only. Local devices are not replicated or removed by replication.
+</ParamField>
+
+### Configuration options by type
+
+<AccordionGroup>
+  <Accordion title="file">
+    | Option | Description |
+    |---|---|
+    | `file_path` | Path to the log file. Use `stdout` or `stderr` to write to standard output/error. |
+    | `log_raw` | If `true`, do not HMAC sensitive data in the logs. Default: `false`. |
+    | `hmac_accessor` | If `false`, do not HMAC token accessors. Default: `true`. |
+    | `mode` | Octal file mode to use when creating the log file, e.g. `0600`. |
+    | `format` | Log format. Valid values: `json`, `jsonx`. Default: `json`. |
+    | `prefix` | Written prefix before each log entry. |
+  </Accordion>
+  <Accordion title="syslog">
+    | Option | Description |
+    |---|---|
+    | `facility` | Syslog facility. Default: `AUTH`. |
+    | `tag` | Syslog tag. Default: `vault`. |
+    | `log_raw` | If `true`, do not HMAC sensitive data. Default: `false`. |
+    | `hmac_accessor` | If `false`, do not HMAC token accessors. Default: `true`. |
+    | `format` | Log format. Valid values: `json`, `jsonx`. Default: `json`. |
+  </Accordion>
+  <Accordion title="socket">
+    | Option | Description |
+    |---|---|
+    | `address` | Socket address, e.g. `127.0.0.1:9090` or `/tmp/audit.sock`. |
+    | `socket_type` | Socket type: `tcp`, `udp`, or `unix`. Default: `tcp`. |
+    | `log_raw` | If `true`, do not HMAC sensitive data. Default: `false`. |
+    | `hmac_accessor` | If `false`, do not HMAC token accessors. Default: `true`. |
+    | `format` | Log format. Valid values: `json`, `jsonx`. Default: `json`. |
+  </Accordion>
+</AccordionGroup>
+
+### Examples
+
+```bash
+# Enable file audit at the default path
+vault audit enable file file_path=/var/log/vault/audit.log
+# Success! Enabled the file audit device at: file/
+
+# Enable syslog audit
+vault audit enable syslog
+# Success! Enabled the syslog audit device at: syslog/
+
+# Enable socket audit at a custom path
+vault audit enable -path=socket-prod socket \
+  address=127.0.0.1:9090 \
+  socket_type=tcp
+# Success! Enabled the socket audit device at: socket-prod/
+
+# Enable file audit as a local-only device
+vault audit enable -local file file_path=/var/log/vault/local-audit.log
+```
+
+---
+
+## vault audit disable
+
+### Usage
+
+```bash
+vault audit disable [options] PATH
+```
+
+### Description
+
+Disables an audit device. The argument is the PATH of the audit device, not the TYPE. No future audit logs are dispatched to the device. The data associated with the device is not affected.
+
+### Examples
+
+```bash
+vault audit disable file/
+# Success! Disabled audit device (if it was enabled) at: file/
+```
+
+---
+
+## vault audit list
+
+### Usage
+
+```bash
+vault audit list [options]
+```
+
+### Description
+
+Lists enabled audit devices and their options.
+
+### Flags
+
+<ParamField name="-detailed" type="boolean" default="false">
+  Print detailed information including options and replication status.
+</ParamField>
+
+### Examples
+
+```bash
+# List audit devices
+vault audit list
+# Path     Type    Description
+# ----     ----    -----------
+# file/    file    n/a
+
+# List with detailed output
+vault audit list -detailed
+# Path     Type    Description    Replication    Options
+# ----     ----    -----------    -----------    -------
+# file/    file    n/a            replicated     file_path=/var/log/vault/audit.log
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault policy" href="/cli/policy" icon="shield-check">
+    Manage access policies
+  </Card>
+  <Card title="vault operator" href="/cli/operator" icon="wrench">
+    Operator commands
+  </Card>
+</CardGroup>

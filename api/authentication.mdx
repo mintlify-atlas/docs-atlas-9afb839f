@@ -1,0 +1,203 @@
+---
+title: 'API authentication'
+description: 'How to authenticate requests to the Vault HTTP API using tokens, wrapping tokens, and auth methods.'
+keywords: ['vault', 'authentication', 'token', 'x-vault-token', 'wrap']
+---
+
+Most Vault API endpoints require an authenticated token. Vault validates the token on every request and enforces the policies attached to it.
+
+## X-Vault-Token header
+
+The primary authentication mechanism is the `X-Vault-Token` header:
+
+```bash
+curl \
+  --header "X-Vault-Token: hvs.XXXXXXXXXXXXXXXX" \
+  http://127.0.0.1:8200/v1/secret/data/myapp
+```
+
+The `AuthHeaderName` constant in the Go SDK is `X-Vault-Token` (defined in `api/client.go:67`).
+
+## Authorization Bearer header
+
+Vault also accepts tokens via the standard `Authorization: Bearer` header (RFC 6750):
+
+```bash
+curl \
+  --header "Authorization: Bearer hvs.XXXXXXXXXXXXXXXX" \
+  http://127.0.0.1:8200/v1/secret/data/myapp
+```
+
+When both headers are present, `X-Vault-Token` takes precedence.
+
+## VAULT\_TOKEN environment variable
+
+Set `VAULT_TOKEN` in your environment to avoid repeating the token on every command:
+
+```bash
+export VAULT_TOKEN=hvs.XXXXXXXXXXXXXXXX
+
+# The Go SDK reads this automatically when creating a client
+vault kv get secret/myapp
+```
+
+The Go SDK reads `VAULT_TOKEN` in `NewClient()` and calls `client.SetToken()` automatically.
+
+<Warning>
+Do not pass tokens as URL query parameters. Query parameters are logged by proxies, web servers, and browsers. Always pass the token in a header.
+</Warning>
+
+## Obtaining a token
+
+You get a token by authenticating against one of Vault's auth methods at `auth/<method>/login`.
+
+<Steps>
+  <Step title="Enable an auth method">
+    ```bash
+    curl \
+      --header "X-Vault-Token: $VAULT_TOKEN" \
+      --request POST \
+      --data '{"type": "userpass"}' \
+      http://127.0.0.1:8200/v1/sys/auth/userpass
+    ```
+  </Step>
+  <Step title="Create a user">
+    ```bash
+    curl \
+      --header "X-Vault-Token: $VAULT_TOKEN" \
+      --request POST \
+      --data '{"password": "s3cr3t", "policies": "default"}' \
+      http://127.0.0.1:8200/v1/auth/userpass/users/alice
+    ```
+  </Step>
+  <Step title="Log in to receive a token">
+    ```bash
+    curl \
+      --request POST \
+      --data '{"password": "s3cr3t"}' \
+      http://127.0.0.1:8200/v1/auth/userpass/login/alice
+    ```
+
+    The response `auth.client_token` field contains your token:
+
+    ```json
+    {
+      "auth": {
+        "client_token": "hvs.XXXXXXXX",
+        "policies": ["default"],
+        "lease_duration": 2764800,
+        "renewable": true
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+### Using the Go SDK
+
+```go
+import (
+    vault "github.com/hashicorp/vault/api"
+    auth "github.com/hashicorp/vault/api/auth/userpass"
+)
+
+client, err := vault.NewClient(vault.DefaultConfig())
+if err != nil {
+    log.Fatal(err)
+}
+
+userpassAuth, err := auth.NewUserpassAuth("alice", &auth.Password{FromString: "s3cr3t"})
+if err != nil {
+    log.Fatal(err)
+}
+
+authInfo, err := client.Auth().Login(context.Background(), userpassAuth)
+if err != nil {
+    log.Fatal(err)
+}
+// client token is automatically set after a successful login
+```
+
+`client.Auth().Login()` calls the auth method's `Login(ctx, client)` function, which writes to the method's login path and automatically calls `client.SetToken(s.Auth.ClientToken)` on success (see `api/auth.go:33`).
+
+## Token renewal
+
+Tokens with a finite TTL must be renewed before they expire:
+
+```bash
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{"increment": "1h"}' \
+  http://127.0.0.1:8200/v1/auth/token/renew-self
+```
+
+Use `NewLifetimeWatcher` in the Go SDK to handle renewal automatically:
+
+```go
+watcher, err := client.NewLifetimeWatcher(&vault.LifetimeWatcherInput{
+    Secret: authInfo,
+})
+go watcher.Start()
+defer watcher.Stop()
+
+for {
+    select {
+    case err := <-watcher.DoneCh():
+        if err != nil {
+            log.Fatal("renewal error:", err)
+        }
+    case renewal := <-watcher.RenewCh():
+        log.Printf("renewed token, new expiry: %v", renewal.Secret.Auth.LeaseDuration)
+    }
+}
+```
+
+## Response wrapping
+
+Response wrapping lets you transmit a secret without exposing its contents. Set the `X-Vault-Wrap-TTL` header to enable it. The response contains a single-use wrapping token instead of the actual data:
+
+```bash
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --header "X-Vault-Wrap-TTL: 60" \
+  http://127.0.0.1:8200/v1/secret/data/myapp
+```
+
+The response has a `wrap_info` object:
+
+```json
+{
+  "wrap_info": {
+    "token": "hvs.wrapping-token",
+    "accessor": "...",
+    "ttl": 60,
+    "creation_time": "2025-01-01T00:00:00Z",
+    "creation_path": "secret/data/myapp"
+  }
+}
+```
+
+Unwrap the token once to retrieve the original response:
+
+```bash
+curl \
+  --header "X-Vault-Token: hvs.wrapping-token" \
+  --request POST \
+  http://127.0.0.1:8200/v1/sys/wrapping/unwrap
+```
+
+### Unwrapping in Go
+
+```go
+secret, err := client.Logical().Unwrap(wrappingToken)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+`client.Logical().Unwrap()` is implemented in `api/logical.go:462`.
+
+<Note>
+The `VAULT_WRAP_TTL` environment variable sets a default wrap TTL for all requests made by the Go SDK client.
+</Note>

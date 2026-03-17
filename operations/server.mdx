@@ -1,0 +1,224 @@
+---
+title: 'Server configuration and management'
+description: 'How to configure, start, reload, and shut down a Vault server in production.'
+keywords: ['vault server', 'configuration', 'hcl', 'startup', 'sighup', 'log level']
+---
+
+# Server configuration and management
+
+The `vault server` command starts a Vault process that listens for API requests. In production, you always provide at least one configuration file. In development mode, Vault runs entirely in memory and starts pre-unsealed — never use dev mode in production.
+
+## Starting the server
+
+```bash
+vault server -config=/etc/vault/config.hcl
+```
+
+You can supply multiple `-config` flags or point to a directory that contains `.hcl` or `.json` files. Vault merges all configuration files it finds.
+
+```bash
+vault server -config=/etc/vault/vault.hcl -config=/etc/vault/extra.hcl
+vault server -config=/etc/vault/config.d/
+```
+
+<Note>
+Vault starts in a **sealed** state. You must initialize the cluster once with `vault operator init` and then unseal every server process before it can serve requests. See [Seal and unseal operations](/operations/seal-unseal).
+</Note>
+
+## Command flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-config` | — | Path to a config file or directory. Repeatable. |
+| `-exit-on-core-shutdown` | `false` | Exit the process when the Vault core shuts down. |
+| `-recovery` | `false` | Start in recovery mode to repair storage using `sys/raw`. |
+| `-experiment` | — | Enable an experimental feature by name. Not for production use. |
+| `-pprof-dump-dir` | — | Directory where Go pprof profiles are written on demand. |
+| `-dev` | `false` | Start an in-memory, pre-unsealed dev server. |
+| `-dev-tls` | `false` | Like `-dev` but generates a self-signed TLS certificate. |
+| `-dev-root-token-id` | — | Set the root token in dev mode (`VAULT_DEV_ROOT_TOKEN_ID`). |
+| `-dev-listen-address` | `127.0.0.1:8200` | Bind address in dev mode (`VAULT_DEV_LISTEN_ADDRESS`). |
+
+## Configuration file format
+
+Vault uses HCL (HashiCorp Configuration Language). The top-level blocks are:
+
+| Block | Purpose |
+|-------|---------|
+| `storage` | The storage backend (required). |
+| `listener` | One or more network listeners (required). |
+| `seal` | Auto-unseal provider (optional). |
+| `ha_storage` | Separate HA coordination backend (optional). |
+| `telemetry` | Metrics configuration (optional). |
+| `ui` | Enable the web UI (optional). |
+| `log_level` | Default log verbosity (optional). |
+| `log_format` | Log output format: `standard` or `json` (optional). |
+| `api_addr` | Advertised API address for redirects (optional). |
+| `cluster_addr` | Advertised cluster address for node-to-node traffic (optional). |
+| `disable_mlock` | Whether to disable memory locking (required when using Raft; see note below). |
+
+## Complete production configuration example
+
+```hcl
+# Storage backend — Raft integrated storage
+storage "raft" {
+  path    = "/opt/vault/data"
+  node_id = "vault-node-1"
+
+  retry_join {
+    leader_api_addr = "https://vault-node-2:8200"
+  }
+  retry_join {
+    leader_api_addr = "https://vault-node-3:8200"
+  }
+}
+
+# Primary API listener
+listener "tcp" {
+  address       = "0.0.0.0:8200"
+  tls_cert_file = "/etc/vault/tls/vault.crt"
+  tls_key_file  = "/etc/vault/tls/vault.key"
+}
+
+# Advertise the node's public address for client redirects
+api_addr     = "https://vault-node-1.example.com:8200"
+cluster_addr = "https://vault-node-1.example.com:8201"
+
+# Required when using Raft storage (see mlock note)
+disable_mlock = true
+
+# Web UI
+ui = true
+
+# Logging
+log_level  = "info"
+log_format = "json"
+
+# Write PID file
+pid_file = "/run/vault/vault.pid"
+```
+
+<Warning>
+When you use Raft integrated storage you must explicitly set `disable_mlock` to either `true` or `false`. Vault refuses to start otherwise. Disabling mlock allows the OS to swap memory to disk — only do this on systems with encrypted swap or where swap is disabled.
+</Warning>
+
+## Listener configuration
+
+The `listener "tcp"` block configures the address Vault binds to. Common options:
+
+```hcl
+listener "tcp" {
+  address            = "0.0.0.0:8200"
+  cluster_address    = "0.0.0.0:8201"
+  tls_cert_file      = "/etc/vault/tls/vault.crt"
+  tls_key_file       = "/etc/vault/tls/vault.key"
+  tls_min_version    = "tls12"
+  tls_client_ca_file = "/etc/vault/tls/ca.crt"
+}
+```
+
+- **`address`** — The TCP address and port for the API. Defaults to `127.0.0.1:8200`.
+- **`cluster_address`** — The TCP address used for cluster RPC traffic. Defaults to `api_port + 1` (i.e. `8201`).
+- **`tls_cert_file` / `tls_key_file`** — TLS certificate and private key. Required for production.
+- **`tls_min_version`** — Minimum TLS version (`tls12` or `tls13`).
+
+## API and cluster address configuration
+
+Vault distinguishes between the address it **listens on** and the address it **advertises**:
+
+- `api_addr` — The URL that standby nodes redirect clients to when they need to reach the active node. Set this to the externally reachable address for this node.
+- `cluster_addr` — The address other Vault nodes use for cluster RPC, including request forwarding and Raft communication.
+
+You can also set these as environment variables: `VAULT_API_ADDR` and `VAULT_CLUSTER_ADDR`.
+
+## Log levels and formats
+
+Set `log_level` in the config file or with the `VAULT_LOG_LEVEL` environment variable. Valid values (from most to least verbose):
+
+| Level | Description |
+|-------|-------------|
+| `trace` | Extremely detailed internal events. |
+| `debug` | Detailed diagnostic information. |
+| `info` | Normal operational messages (default). |
+| `warn` | Conditions that merit attention but are not errors. |
+| `error` | Conditions that require operator intervention. |
+
+Set `log_format` to `json` to emit structured JSON log lines, which is recommended for log aggregation pipelines.
+
+```hcl
+log_level  = "info"
+log_format = "json"
+```
+
+## UI configuration
+
+Vault ships an embedded web UI. Enable it with:
+
+```hcl
+ui = true
+```
+
+Or set the `VAULT_UI` environment variable to `true`. Once enabled, the UI is available at `https://<api_addr>/ui`.
+
+## Server lifecycle
+
+<Steps>
+  <Step title="Start the server">
+    ```bash
+    vault server -config=/etc/vault/config.hcl
+    ```
+    Vault opens listeners, initializes the storage backend, and enters the sealed state waiting for unseal keys.
+  </Step>
+
+  <Step title="Initialize and unseal">
+    On first start, initialize the cluster:
+    ```bash
+    vault operator init
+    ```
+    Then unseal with the required number of unseal key shares. See [Seal and unseal operations](/operations/seal-unseal).
+  </Step>
+
+  <Step title="Reload configuration (SIGHUP)">
+    Send `SIGHUP` to the Vault process to reload configuration without restarting:
+    ```bash
+    kill -HUP $(cat /run/vault/vault.pid)
+    # or with systemd
+    systemctl reload vault
+    ```
+    A reload applies changes to log level, TLS certificates, and seal configuration. It does not reload storage backend settings.
+  </Step>
+
+  <Step title="Graceful shutdown">
+    Send `SIGINT` or `SIGTERM` to begin a graceful shutdown:
+    ```bash
+    kill -TERM $(cat /run/vault/vault.pid)
+    # or with systemd
+    systemctl stop vault
+    ```
+    Vault finishes in-flight requests before stopping. On next start, it will be sealed and require unseal keys again.
+  </Step>
+</Steps>
+
+## Systemd unit example
+
+```ini
+[Unit]
+Description=HashiCorp Vault
+Documentation=https://developer.hashicorp.com/vault
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+User=vault
+Group=vault
+ExecStart=/usr/bin/vault server -config=/etc/vault/config.hcl
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+```

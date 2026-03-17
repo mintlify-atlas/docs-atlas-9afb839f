@@ -1,0 +1,81 @@
+---
+title: 'Error codes and responses'
+description: 'HTTP status codes returned by the Vault API, the standard error response format, and how to interpret warnings.'
+keywords: ['vault', 'error', 'http status', '403', '429', '503']
+---
+
+Vault follows standard HTTP semantics for status codes. All error responses use the same JSON format.
+
+## Standard error format
+
+When Vault returns an error, the response body is a JSON object with an `errors` array:
+
+```json
+{
+  "errors": [
+    "1 error occurred:\n\t* permission denied\n"
+  ]
+}
+```
+
+Some responses include both errors and warnings. The operation failed if `errors` is non-empty.
+
+## HTTP status codes
+
+| Status | Meaning |
+|---|---|
+| `200 OK` | The request succeeded. The response body contains the result. |
+| `204 No Content` | The request succeeded with no response body (e.g. after enabling a mount). |
+| `400 Bad Request` | The request was malformed. The `errors` field describes the problem. |
+| `403 Forbidden` | The token does not have permission for this operation, or the token is invalid. |
+| `404 Not Found` | The requested path does not exist. The `errors` array may be empty. |
+| `405 Method Not Allowed` | The HTTP method is not supported on this path. |
+| `412 Precondition Failed` | Returned by performance standby nodes when a required replication state is not yet present locally. |
+| `429 Too Many Requests` | A rate-limit quota was exceeded, or the node is a standby (default status for standbys). |
+| `500 Internal Server Error` | An unexpected server-side error occurred. |
+| `502 Bad Gateway` | A request to an upstream service failed (e.g. a database backend). |
+| `503 Service Unavailable` | Vault is sealed, not yet initialized, or at capacity. |
+
+### Notable Vault-specific codes
+
+| Status | Vault meaning |
+|---|---|
+| `429` | Default standby code. Configure with `?standbycode=` on `/sys/health`. |
+| `472` | DR secondary (unofficial 4xx). Configure with `?drsecondarycode=`. |
+| `473` | Performance standby (unofficial 4xx). Configure with `?performancestandbycode=`. |
+| `474` | HA connection unhealthy. Configure with `?haunhealthycode=`. |
+| `530` | Node removed from cluster. Configure with `?removedcode=`. |
+
+These codes are used on `/sys/health` to signal server state via health-check endpoints. See [/sys/health](/api/system/health) for details on overriding them.
+
+## Warnings
+
+Vault may return warnings alongside a successful response. Warnings appear in the top-level `warnings` array and do not indicate failure:
+
+```json
+{
+  "data": { "value": "example" },
+  "warnings": [
+    "Timeout hit while waiting for local replicated cluster to apply primary's write; this client may encounter stale reads of values written during this operation."
+  ]
+}
+```
+
+Always log and inspect warnings in production. They often signal replication lag, deprecated parameters, or policy overrides.
+
+## Common error scenarios
+
+<AccordionGroup>
+  <Accordion title="403 Forbidden">
+    The token is valid but lacks permission for the requested path and capability. Check the token's policies with `vault token lookup` or `GET /v1/auth/token/lookup-self`.
+  </Accordion>
+  <Accordion title="404 Not Found">
+    The secret or mount does not exist, or the token does not have `read` capability and Vault returns 404 instead of 403 to prevent path enumeration.
+  </Accordion>
+  <Accordion title="429 Too Many Requests">
+    Either a rate-limit quota is exceeded or the request hit a standby node that cannot serve it. Implement exponential back-off and retry.
+  </Accordion>
+  <Accordion title="503 Service Unavailable">
+    Vault is sealed, not initialized, or overloaded. Check `/sys/health` and `/sys/seal-status`.
+  </Accordion>
+</AccordionGroup>

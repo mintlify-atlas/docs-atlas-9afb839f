@@ -1,0 +1,112 @@
+---
+title: 'Username/password auth method'
+description: 'The userpass auth method authenticates users with a username and password stored in Vault.'
+keywords: ['vault', 'userpass', 'username', 'password', 'auth']
+---
+
+The userpass auth method lets users authenticate with a username and a password stored directly in Vault. Passwords are stored as bcrypt hashes. This method is suitable for human operators and small teams, but for production workloads prefer an external identity provider such as LDAP or OIDC.
+
+## Enable the method
+
+```bash
+vault auth enable userpass
+```
+
+To mount it at a custom path:
+
+```bash
+vault auth enable -path=myusers userpass
+```
+
+## Create a user
+
+```bash
+vault write auth/userpass/users/alice \
+  password=correct-horse-battery-staple \
+  token_policies=default,my-app-policy
+```
+
+You can also supply a pre-hashed bcrypt password to avoid transmitting the plaintext over the wire:
+
+```bash
+vault write auth/userpass/users/alice \
+  password_hash='$2a$12$...' \
+  token_policies=default
+```
+
+### User parameters
+
+| Parameter | Description |
+|---|---|
+| `password` | Plaintext password for the user. Hashed using bcrypt before storage. |
+| `password_hash` | Pre-hashed bcrypt password. Cannot be used together with `password`. |
+| `token_policies` | Comma-separated list of policies to attach to the token. |
+| `token_ttl` | Default TTL for tokens issued to this user. |
+| `token_max_ttl` | Maximum TTL for tokens issued to this user. |
+| `token_bound_cidrs` | List of CIDR blocks that restrict where the token can be used from. |
+| `token_num_uses` | Maximum number of uses for each token issued to this user. |
+
+## Log in
+
+```bash
+vault login -method=userpass username=alice
+```
+
+Vault prompts for the password. To pass it non-interactively:
+
+```bash
+vault login -method=userpass username=alice password=correct-horse-battery-staple
+```
+
+Or via the API:
+
+```bash
+curl --request POST \
+  --data '{"password": "correct-horse-battery-staple"}' \
+  https://vault.example.com/v1/auth/userpass/login/alice
+```
+
+## Update a user's password
+
+Update the password for an existing user:
+
+```bash
+vault write auth/userpass/users/alice \
+  password=new-password
+```
+
+Users can update their own passwords using the `update-password` endpoint:
+
+```bash
+vault write auth/userpass/users/alice/password \
+  password=new-password
+```
+
+## Update a user's policies
+
+```bash
+vault write auth/userpass/users/alice \
+  token_policies=default,audit-policy,my-app-policy
+```
+
+## Read a user
+
+```bash
+vault read auth/userpass/users/alice
+```
+
+## Delete a user
+
+```bash
+vault delete auth/userpass/users/alice
+```
+
+<Note>
+  Deleting a user does not immediately revoke tokens that were already issued to that user. To revoke existing tokens, use `vault token revoke` or the accessor.
+</Note>
+
+## List users
+
+```bash
+vault list auth/userpass/users
+```

@@ -1,0 +1,128 @@
+---
+title: "vault operator raft"
+description: "Manage nodes in Vault's integrated Raft storage cluster. Join nodes, list peers, remove peers, and manage snapshots."
+---
+
+## Usage
+
+```bash
+vault operator raft <subcommand> [options] [args]
+```
+
+## Description
+
+The `vault operator raft` commands interact with Vault's integrated Raft storage backend. Most operators do not need these commands in day-to-day operations; they are primarily used for cluster formation, disaster recovery, and maintenance.
+
+## Subcommands
+
+| Command | Description |
+|---|---|
+| `vault operator raft join` | Join a Vault node to an existing Raft cluster |
+| `vault operator raft list-peers` | List current Raft cluster members |
+| `vault operator raft remove-peer` | Remove a peer from the Raft cluster |
+| `vault operator raft snapshot save` | Save a snapshot of the Raft cluster state |
+| `vault operator raft snapshot restore` | Restore a Raft cluster from a snapshot |
+| `vault operator raft snapshot inspect` | Inspect the contents of a snapshot |
+| `vault operator raft autopilot set-config` | Set Autopilot configuration |
+| `vault operator raft autopilot get-config` | Get Autopilot configuration |
+| `vault operator raft autopilot state` | Get Autopilot state |
+
+## Examples
+
+<AccordionGroup>
+  <Accordion title="Join a node to the cluster">
+    ```bash
+    vault operator raft join https://active-node:8200
+    # {
+    #   "joined": true
+    # }
+    ```
+
+    When using TLS, provide the CA certificate:
+
+    ```bash
+    vault operator raft join \
+      -leader-ca-cert=@/etc/vault/ca.pem \
+      https://active-node:8200
+    ```
+  </Accordion>
+
+  <Accordion title="List cluster peers">
+    ```bash
+    vault operator raft list-peers
+    # Node                                    Address              State       Voter
+    # ----                                    -------              -----       -----
+    # node-1                                  127.0.0.1:8201       leader      true
+    # node-2                                  127.0.0.2:8201       follower    true
+    # node-3                                  127.0.0.3:8201       follower    true
+    ```
+  </Accordion>
+
+  <Accordion title="Remove a peer">
+    Remove a failed peer that cannot be brought back online:
+
+    ```bash
+    vault operator raft remove-peer node-3
+    # Peer removed successfully!
+    ```
+
+    <Warning>
+      Removing a peer reduces cluster size. Ensure you still have enough nodes to maintain quorum.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="Save a snapshot">
+    ```bash
+    vault operator raft snapshot save /tmp/vault-backup.snap
+    # Success! Snapshot complete.
+    ```
+  </Accordion>
+
+  <Accordion title="Restore from a snapshot">
+    ```bash
+    vault operator raft snapshot restore /tmp/vault-backup.snap
+    # Success! Restored snapshot.
+    ```
+
+    <Warning>
+      Restoring a snapshot replaces all current cluster data with the snapshot contents.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="Inspect a snapshot">
+    ```bash
+    vault operator raft snapshot inspect /tmp/vault-backup.snap
+    # ID           SHA256                    Size    Creation Time
+    # --           ------                    ----    -------------
+    # 0000000001   abc123...                 1.2MB   2024-01-01T00:00:00Z
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Autopilot
+
+Autopilot manages the health of the Raft cluster, including automated leader elections after failures and dead server cleanup.
+
+```bash
+# View Autopilot state
+vault operator raft autopilot state
+
+# Configure Autopilot
+vault operator raft autopilot set-config \
+  -dead-server-last-contact-threshold=24h \
+  -max-trailing-logs=250
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault operator" href="/cli/operator" icon="wrench">
+    Operator command overview
+  </Card>
+  <Card title="vault operator init" href="/cli/operator-init" icon="play">
+    Initialize a new Vault cluster
+  </Card>
+  <Card title="vault status" href="/cli/status" icon="circle-check">
+    Check cluster status
+  </Card>
+</CardGroup>

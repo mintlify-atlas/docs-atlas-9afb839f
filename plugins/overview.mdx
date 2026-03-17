@@ -1,0 +1,102 @@
+---
+title: 'Plugin system overview'
+description: 'The Vault plugin system allows you to extend Vault with custom auth methods, secrets engines, and database plugins without modifying the Vault binary.'
+keywords: ['vault plugins', 'plugin catalog', 'custom plugin', 'secrets engine', 'auth method', 'plugin isolation']
+---
+
+Vault's plugin system lets you add custom functionality — auth methods, secrets engines, and database plugins — without forking or modifying the Vault binary. Plugins run as separate OS processes and communicate with Vault over an encrypted gRPC channel, so a bug or crash in a plugin cannot affect the Vault process.
+
+## Plugin types
+
+<CardGroup cols={3}>
+  <Card title="Auth methods" icon="lock">
+    Authenticate users and workloads. Examples: `approle`, `kubernetes`, `aws`, `jwt`, `ldap`.
+  </Card>
+  <Card title="Secrets engines" icon="key">
+    Generate or store secrets. Examples: `kv`, `pki`, `transit`, `aws`, `database`.
+  </Card>
+  <Card title="Database plugins" icon="database">
+    Implement the database secrets engine interface to support a specific database backend. Examples: `postgresql`, `mysql`, `mongodb`.
+  </Card>
+</CardGroup>
+
+## Plugin catalog
+
+The plugin catalog is Vault's registry of available plugins. It stores each plugin's name, type, binary path, SHA-256 hash, optional version, and command-line arguments.
+
+Plugins must be registered in the catalog before they can be enabled. Vault verifies the SHA-256 hash of the binary at registration time and again each time the plugin is launched, ensuring the binary has not been tampered with.
+
+Built-in plugins (those shipped with the Vault binary) are always available in the catalog and cannot be deregistered.
+
+## Plugin isolation and security
+
+- **Separate process.** Each plugin runs as an independent OS process, isolated from the Vault process.
+- **Encrypted RPC.** Vault and the plugin communicate over a gRPC channel protected by mTLS (automatically negotiated for protocol version 5+).
+- **Hash verification.** Vault recomputes the SHA-256 hash of the plugin binary before launching it and refuses to start the plugin if the hash does not match the registered value.
+- **Restricted file system access.** Plugins do not have access to Vault's storage directly; all storage operations go through the gRPC interface.
+- **Plugin multiplexing.** Protocol version 5 plugins can serve multiple mounts from a single process, reducing resource usage (`plugin.ServeMultiplex`).
+
+## Plugin versioning
+
+Vault supports multiple registered versions of the same plugin. You can pin a secrets engine or auth method mount to a specific plugin version and upgrade it without affecting other mounts.
+
+- Register a plugin with a semantic version using `-version=v1.2.0`.
+- Vault stores and displays version information in the catalog.
+- The `-detailed` flag on `vault plugin list` shows the version alongside deprecation status.
+
+## Listing plugins
+
+List all plugins registered in the catalog:
+
+```bash
+vault plugin list
+```
+
+Filter by type:
+
+```bash
+vault plugin list auth
+vault plugin list database
+vault plugin list secret
+```
+
+Show version, container, and deprecation information:
+
+```bash
+vault plugin list -detailed
+```
+
+The output columns are: `Name | Type | Version | Container | Deprecation Status`.
+
+## Getting plugin info
+
+```bash
+vault plugin info auth my-custom-plugin
+vault plugin info secret my-custom-plugin -version=v1.2.0
+```
+
+## Plugin lifecycle
+
+```
+ Register plugin in catalog
+        │
+        ▼
+ Enable mount (vault secrets enable / vault auth enable)
+        │
+        ▼
+ Vault launches plugin binary and verifies hash
+        │
+        ▼
+ Plugin serves requests over gRPC
+        │
+        ▼
+ Reload (SIGHUP or vault plugin reload)
+        │
+        ▼
+ Deregister when no longer needed
+```
+
+## Next steps
+
+- [Registering plugins](/plugins/register) — place the binary, compute the hash, and register with Vault
+- [Developing custom plugins](/plugins/develop) — implement a plugin using the Vault SDK

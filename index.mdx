@@ -1,97 +1,140 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "HashiCorp Vault"
+description: "Secrets management, encryption as a service, and privileged access management for modern infrastructure"
 ---
 
-## Setting up
-
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get Vault running in minutes and store your first secret
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Core Concepts" icon="book" href="/concepts">
+    Understand secrets engines, auth methods, policies, and leases
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="CLI Reference" icon="terminal" href="/cli/overview">
+    Complete reference for all Vault CLI commands
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/overview">
+    HTTP API and Go SDK documentation
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What is Vault?
 
-Everything you need to create world-class documentation.
+Vault is a tool for securely accessing secrets. A secret is anything that you want to tightly control access to — API keys, passwords, certificates, database credentials, and more. Vault provides a unified interface to any secret, while providing tight access control and recording a detailed audit log.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="Secure Secret Storage" icon="lock">
+    Store arbitrary key/value secrets encrypted at rest. Raw storage access is not enough — Vault encrypts before writing.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Dynamic Secrets" icon="bolt">
+    Generate secrets on-demand for AWS, databases, and more. Secrets are auto-revoked when the lease expires.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Data Encryption" icon="shield">
+    Encrypt and decrypt data without storing it. Use Vault as an encryption-as-a-service backend for your applications.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Lease & Revocation" icon="clock">
+    Every secret has a lease. Vault auto-revokes secrets at lease expiry and supports bulk revocation trees.
   </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Key Features
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<AccordionGroup>
+  <Accordion title="Multiple Authentication Methods">
+    Vault supports a wide range of auth methods to fit every environment: Token, AppRole, AWS IAM/EC2, Kubernetes, LDAP, GitHub, TLS Certificates, OIDC/JWT, Okta, RADIUS, and more. Each auth method maps to one or more policies granting access to specific paths.
+  </Accordion>
+  <Accordion title="Secrets Engines">
+    Built-in secrets engines cover the most common secret management needs: KV (v1 and v2), Database, AWS, PKI (certificates), SSH, Transit (encryption), TOTP, Consul, Nomad, and RabbitMQ. The plugin system lets you add custom engines.
+  </Accordion>
+  <Accordion title="High Availability with Integrated Raft Storage">
+    Vault supports high-availability mode using Integrated Storage (Raft) — no external storage backend required. Active/standby nodes with automatic leader election ensure continuous availability.
+  </Accordion>
+  <Accordion title="Audit Logging">
+    Every request to Vault is logged with a detailed audit trail including caller identity, operation, path, and response status. Audit backends support file, syslog, and socket outputs.
+  </Accordion>
+  <Accordion title="Namespaces (Enterprise)">
+    Vault Enterprise supports namespaces for true multi-tenancy. Each namespace has isolated policies, auth methods, secrets engines, and tokens — enabling secure shared infrastructure.
+  </Accordion>
+</AccordionGroup>
+
+## Installation
+
+<Tabs>
+  <Tab title="Binary">
+    Download the pre-built binary from the [HashiCorp releases page](https://releases.hashicorp.com/vault/) for your platform.
+
+    ```bash
+    # Verify the installation
+    vault version
+    ```
+  </Tab>
+  <Tab title="Docker">
+    ```bash
+    docker pull hashicorp/vault
+
+    # Run in dev mode
+    docker run --rm -p 8200:8200 \
+      -e 'VAULT_DEV_ROOT_TOKEN_ID=root' \
+      hashicorp/vault server -dev
+    ```
+  </Tab>
+  <Tab title="Homebrew (macOS)">
+    ```bash
+    brew tap hashicorp/tap
+    brew install hashicorp/tap/vault
+    ```
+  </Tab>
+</Tabs>
+
+## Start Here
+
+<Steps>
+  <Step title="Install Vault">
+    Download and install the Vault binary for your platform. See the [installation guide](/installation/overview) for all options.
+  </Step>
+  <Step title="Start a Dev Server">
+    Run `vault server -dev` to start a local development server with a root token. This stores data in memory only — do not use in production.
+    ```bash
+    vault server -dev
+    ```
+  </Step>
+  <Step title="Set Environment Variables">
+    ```bash
+    export VAULT_ADDR='http://127.0.0.1:8200'
+    export VAULT_TOKEN='root'
+    ```
+  </Step>
+  <Step title="Store and Read a Secret">
+    ```bash
+    vault kv put secret/myapp/config username="app-user" password="s3cr3t"
+    vault kv get secret/myapp/config
+    ```
+  </Step>
+</Steps>
+
+<Note>
+The dev server stores all data in memory. When you stop the process, all secrets and configuration are lost. For production deployments, see the [server configuration guide](/operations/server).
+</Note>
+
+## Learn More
+
+<CardGroup cols={3}>
+  <Card title="Auth Methods" icon="key" href="/auth/overview">
+    Token, AppRole, AWS, Kubernetes, LDAP, and more
+  </Card>
+  <Card title="Secrets Engines" icon="database" href="/secrets/overview">
+    KV, Database, PKI, SSH, Transit, and more
+  </Card>
+  <Card title="Policies" icon="file-shield" href="/security/policies">
+    Fine-grained access control with HCL policies
+  </Card>
+  <Card title="Operations" icon="server" href="/operations/server">
+    Server configuration, HA, Raft storage
+  </Card>
+  <Card title="Vault Agent" icon="robot" href="/agent/overview">
+    Automate token renewal and template rendering
+  </Card>
+  <Card title="Plugin System" icon="puzzle-piece" href="/plugins/overview">
+    Extend Vault with custom auth and secrets backends
+  </Card>
+</CardGroup>

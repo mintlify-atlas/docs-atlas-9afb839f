@@ -1,0 +1,93 @@
+---
+title: 'Vault Agent overview'
+description: 'Vault Agent handles automatic token acquisition, renewal, template rendering, and local secret caching on behalf of your applications.'
+keywords: ['vault agent', 'auto-auth', 'token renewal', 'template rendering', 'secret caching']
+---
+
+Vault Agent is a long-running daemon that removes the need for your applications to manage Vault tokens directly. It authenticates to Vault automatically, renews tokens before they expire, renders secrets into configuration files, and optionally caches responses to reduce load on the Vault server.
+
+## Key use cases
+
+<CardGroup cols={2}>
+  <Card title="Eliminate token management" icon="key">
+    Applications read a local token file written by the agent instead of authenticating to Vault themselves.
+  </Card>
+  <Card title="Render secrets into config files" icon="file-text">
+    Agent uses Consul Template syntax to write secrets directly into files your application reads at startup.
+  </Card>
+  <Card title="Reduce Vault server load" icon="gauge">
+    The local cache absorbs repeated reads of the same secret, cutting round trips to the Vault cluster.
+  </Card>
+  <Card title="Inject secrets as environment variables" icon="terminal">
+    Using `env_template` + `exec`, agent can inject secrets as environment variables into a child process.
+  </Card>
+</CardGroup>
+
+## Core subsystems
+
+### Auto-auth
+
+Auto-auth automatically authenticates to Vault using any supported auth method (AppRole, AWS, Kubernetes, token file, and others). After a successful login, the agent:
+
+1. Writes the resulting token to one or more **sinks** (typically files on disk).
+2. Monitors token TTL and re-authenticates before the token expires.
+3. Retries authentication with exponential back-off on failure.
+
+The auth handler is started from `auth.NewAuthHandler` and runs continuously in the background. If no `auto_auth` block is present in the config file, the agent logs an info message and skips this subsystem entirely.
+
+### Template rendering
+
+Agent embeds the Consul Template engine to render secrets into arbitrary files. Each `template` block specifies a source template and a destination file. Whenever a token is (re-)acquired or a secret lease is renewed, the affected templates are re-rendered automatically.
+
+The template server (`template.NewServer`) runs alongside the auth handler. It receives new tokens on an internal channel and re-renders all configured templates each time.
+
+### Caching
+
+When a `cache` block is configured alongside at least one `listener`, the agent starts a local HTTP proxy. Requests sent to the listener are forwarded to Vault; responses for leased secrets are stored in an in-memory lease cache (`cache.NewLeaseCache`). Subsequent identical requests are served from the cache without hitting the Vault server.
+
+For persistent caching across restarts, add a `persist` sub-block inside `cache`.
+
+### Exec mode (environment-variable injection)
+
+When an `exec` block and one or more `env_template` blocks are present, the agent renders secrets as environment variables and injects them into a child process you specify. The child process is restarted whenever a secret value changes (configurable with `restart_on_secret_changes`).
+
+## Architecture overview
+
+```
+┌─────────────────────────────────────────────┐
+│                 Vault Agent                  │
+│                                              │
+│  ┌──────────┐    token    ┌───────────────┐  │
+│  │ Auth     │────────────▶│ Sink server   │  │
+│  │ handler  │             │ (file, inmem) │  │
+│  └────┬─────┘             └───────────────┘  │
+│       │ token                                │
+│       ▼                                      │
+│  ┌──────────┐             ┌───────────────┐  │
+│  │ Template │             │ Lease cache   │  │
+│  │ server   │             │ (optional)    │  │
+│  └──────────┘             └───────┬───────┘  │
+│                                   │          │
+└───────────────────────────────────┼──────────┘
+                                    │ forward
+                              ┌─────▼──────┐
+                              │ Vault      │
+                              │ server     │
+                              └────────────┘
+```
+
+<Note>
+  Vault Agent's API proxy functionality (the `listener` block) is deprecated in favour of the dedicated `vault proxy` command. If you only need request forwarding, use [Vault Proxy](/proxy/overview) instead.
+</Note>
+
+## Benefits
+
+- **No secrets in application code.** Applications read tokens or rendered files from disk.
+- **Automatic renewal.** The agent re-authenticates and refreshes tokens transparently.
+- **Platform-aware auth.** Built-in methods include `kubernetes`, `aws`, `approle`, `cert`, `azure`, `gcp`, `ldap`, `jwt`, and more.
+- **Systemd integration.** The agent sends `READY` and `STOPPING` notifications via sd_notify.
+- **Config reload.** Send `SIGHUP` to reload log level and TLS certificates without restarting.
+
+## Next steps
+
+- [Configure Vault Agent](/agent/configuration) — complete HCL reference for all blocks

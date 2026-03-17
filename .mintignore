@@ -5,3 +5,9 @@
 # Draft content
 drafts/
 *.draft.mdx
+
+# Legacy starter kit files (not part of Vault documentation)
+essentials/
+ai-tools/
+api-reference/
+development.mdx

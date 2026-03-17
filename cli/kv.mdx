@@ -1,0 +1,374 @@
+---
+title: 'vault kv'
+description: 'Read, write, delete, patch, and list secrets in the KV secrets engine. Supports both KV v1 and KV v2.'
+keywords: ['vault', 'kv', 'key-value', 'secrets', 'get', 'put', 'delete', 'list', 'patch', 'metadata']
+---
+
+The `vault kv` commands interact with Vault's key-value secrets engine. Both KV v1 (unversioned) and KV v2 (versioned) mounts are supported.
+
+<Tip>
+  Use the `-mount=<path>` flag syntax instead of the combined `mount/secret-path` syntax. The combined syntax is deprecated for KV v2 because it can be confusing: `secret/foo` is not the full API path (`secret/data/foo`).
+</Tip>
+
+## Subcommands
+
+| Command | Description |
+|---|---|
+| [`vault kv get`](#vault-kv-get) | Read a secret |
+| [`vault kv put`](#vault-kv-put) | Write a secret |
+| [`vault kv delete`](#vault-kv-delete) | Delete secret versions |
+| [`vault kv list`](#vault-kv-list) | List secrets at a path |
+| [`vault kv patch`](#vault-kv-patch) | Update fields without overwriting |
+| [`vault kv metadata get`](#vault-kv-metadata-get) | Read key metadata (KV v2 only) |
+| [`vault kv metadata put`](#vault-kv-metadata-put) | Write key metadata (KV v2 only) |
+
+---
+
+## vault kv get
+
+### Usage
+
+```bash
+vault kv get [options] KEY
+```
+
+### Description
+
+Retrieves the value from Vault's KV store at the given key name. Returns an error if no key exists. Returns nothing if the key exists but has no data.
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted. When specified, the next argument is the secret path. When omitted, the next argument is parsed as `mount/secret-path` and `/data/` is automatically inserted for KV v2.
+</ParamField>
+
+<ParamField name="-version" type="integer" default="0">
+  Return the secret at the specified version number. `0` returns the latest version.
+</ParamField>
+
+Also accepts `-field` and `-format` output flags.
+
+### Examples
+
+```bash
+# Get a secret (recommended syntax)
+vault kv get -mount=secret foo
+# == Secret Path ==
+# secret/data/foo
+#
+# ======= Metadata =======
+# Key              Value
+# ---              -----
+# created_time     2024-01-01T00:00:00Z
+# deletion_time    n/a
+# destroyed        false
+# version          3
+#
+# === Data ===
+# Key    Value
+# ---    -----
+# bar    baz
+
+# Get a specific version
+vault kv get -mount=secret -version=1 foo
+
+# Get only a single field
+vault kv get -mount=secret -field=bar foo
+# baz
+
+# Get as JSON
+vault kv get -mount=secret -format=json foo
+```
+
+---
+
+## vault kv put
+
+### Usage
+
+```bash
+vault kv put [options] KEY [DATA]
+```
+
+### Description
+
+Writes data to the given path in the KV store. Data is supplied as `key=value` pairs. You can also load data from a file by prefixing the path with `@`, or read from stdin with `-`.
+
+<Warning>
+  `vault kv put` **replaces** all existing data at the path. To update individual fields without overwriting, use `vault kv patch`.
+</Warning>
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted. When specified, the next argument is the secret path. When omitted, the next argument is parsed as `mount/secret-path`.
+</ParamField>
+
+<ParamField name="-cas" type="integer" default="-1">
+  Check-And-Set version. When `-cas=0`, the write is only allowed if the key does not exist. When non-zero, the write is only allowed if the key's current version matches the given value. Only applies to KV v2.
+</ParamField>
+
+### Examples
+
+```bash
+# Write a secret
+vault kv put -mount=secret foo bar=baz
+# == Secret Path ==
+# secret/data/foo
+#
+# ======= Metadata =======
+# Key              Value
+# ---              -----
+# created_time     2024-01-01T00:00:00Z
+# version          4
+
+# Write multiple fields
+vault kv put -mount=secret foo bar=baz qux=quux
+
+# Load data from a file
+vault kv put -mount=secret foo @data.json
+
+# Read data from stdin
+echo '{"bar":"baz"}' | vault kv put -mount=secret foo -
+
+# Use check-and-set
+vault kv put -mount=secret -cas=3 foo bar=newvalue
+```
+
+---
+
+## vault kv delete
+
+### Usage
+
+```bash
+vault kv delete [options] PATH
+```
+
+### Description
+
+Deletes data for the provided version and path. For KV v2, the data is marked as deleted and excluded from normal `get` requests, but the version history is retained. To permanently remove all versions and metadata, use `vault kv metadata`.
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted.
+</ParamField>
+
+<ParamField name="-versions" type="string">
+  Comma-separated list of version numbers to delete. When omitted, the latest version is deleted.
+</ParamField>
+
+### Examples
+
+```bash
+# Delete the latest version
+vault kv delete -mount=secret foo
+
+# Delete specific versions
+vault kv delete -mount=secret -versions=3,4 foo
+
+# Delete version 2 using legacy syntax
+vault kv delete -versions=2 secret/foo
+```
+
+---
+
+## vault kv list
+
+### Usage
+
+```bash
+vault kv list [options] PATH
+```
+
+### Description
+
+Lists keys and subfolders at the given path in the KV store.
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted. When specified, the next argument is the path within the mount to list.
+</ParamField>
+
+### Examples
+
+```bash
+# List keys in the secret mount
+vault kv list -mount=secret
+
+# List keys under a subfolder
+vault kv list secret/my-app/
+# Keys
+# ----
+# bar
+# baz
+# sub-folder/
+```
+
+---
+
+## vault kv patch
+
+### Usage
+
+```bash
+vault kv patch [options] KEY [DATA]
+```
+
+### Description
+
+Updates individual fields at the given path without replacing the entire secret. Only supported on KV v2 mounts.
+
+By default, this command attempts an HTTP PATCH request. If the policy does not include the `patch` capability, it falls back to a read-modify-write approach. Use `-method` to force a specific behavior.
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted.
+</ParamField>
+
+<ParamField name="-cas" type="integer" default="0">
+  Check-And-Set version. `0` allows the patch unconditionally. Non-zero requires the key's current version to match.
+</ParamField>
+
+<ParamField name="-method" type="string">
+  Patching method. Valid values:
+  - `patch` — HTTP PATCH only; fails if the server does not support it.
+  - `rw` — Read-modify-write; the behavior before Vault 1.9.
+  - (empty) — Try PATCH first, fall back to `rw` on 403 or 405.
+</ParamField>
+
+<ParamField name="-remove-data" type="string">
+  Key to remove from the data object. Can be specified multiple times.
+</ParamField>
+
+### Examples
+
+```bash
+# Update a single field
+vault kv patch -mount=secret foo bar=updated
+
+# Remove a field
+vault kv patch -mount=secret -remove-data=bar foo
+
+# Force read-modify-write
+vault kv patch -mount=secret -method=rw foo bar=updated
+
+# Patch with CAS
+vault kv patch -mount=secret -cas=3 foo bar=updated
+```
+
+---
+
+## vault kv metadata get
+
+### Usage
+
+```bash
+vault kv metadata get [options] KEY
+```
+
+### Description
+
+Retrieves the metadata for a key in a KV v2 mount. Metadata includes version history, delete times, and custom metadata. Returns an error if the mount is KV v1.
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted.
+</ParamField>
+
+### Examples
+
+```bash
+vault kv metadata get -mount=secret foo
+# == Metadata Path ==
+# secret/metadata/foo
+#
+# ========== Metadata ==========
+# Key                     Value
+# ---                     -----
+# cas_required            false
+# created_time            2024-01-01T00:00:00Z
+# current_version         3
+# custom_metadata         <nil>
+# delete_version_after    0s
+# max_versions            0
+# oldest_version          0
+# updated_time            2024-01-02T00:00:00Z
+#
+# ====== Version 1 ======
+# Key              Value
+# ---              -----
+# created_time     2024-01-01T00:00:00Z
+# deletion_time    n/a
+# destroyed        false
+```
+
+---
+
+## vault kv metadata put
+
+### Usage
+
+```bash
+vault kv metadata put [options] KEY
+```
+
+### Description
+
+Creates a blank key or updates key-level configuration for an existing key in a KV v2 mount. Changes apply to all current and future versions of the key.
+
+### Flags
+
+<ParamField name="-mount" type="string">
+  Path where the KV backend is mounted.
+</ParamField>
+
+<ParamField name="-max-versions" type="integer" default="-1">
+  Number of versions to retain. `-1` uses the backend's configured default.
+</ParamField>
+
+<ParamField name="-cas-required" type="boolean">
+  If `true`, all write requests to this key must include a CAS parameter. If `false`, uses the backend's configuration.
+</ParamField>
+
+<ParamField name="-delete-version-after" type="duration" default="-1">
+  Length of time before a version is automatically deleted, e.g. `3h25m19s`. Cannot exceed the backend's configured value.
+</ParamField>
+
+<ParamField name="-custom-metadata" type="string">
+  Arbitrary `key=value` metadata to describe the secret (version-agnostic). Can be specified multiple times.
+</ParamField>
+
+### Examples
+
+```bash
+# Set max versions
+vault kv metadata put -mount=secret -max-versions=5 foo
+
+# Require CAS for all writes
+vault kv metadata put -mount=secret -cas-required foo
+
+# Set delete-version-after
+vault kv metadata put -mount=secret -delete-version-after=24h foo
+
+# Set custom metadata
+vault kv metadata put -mount=secret \
+  -custom-metadata=owner=team-a \
+  -custom-metadata=env=production \
+  foo
+```
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="vault secrets" href="/cli/secrets" icon="database">
+    Enable and manage secrets engines
+  </Card>
+  <Card title="vault lease" href="/cli/lease" icon="clock">
+    Manage secret leases
+  </Card>
+</CardGroup>

@@ -1,0 +1,442 @@
+---
+title: 'Server configuration'
+description: 'Configure a HashiCorp Vault server using HCL or JSON files, including listener, storage, seal, telemetry, and logging stanzas.'
+keywords: ['vault', 'config', 'hcl', 'listener', 'storage', 'seal', 'raft', 'consul', 'telemetry', 'tls']
+---
+
+Vault reads configuration from one or more HCL (`.hcl`) or JSON (`.json`) files. Pass configuration files or directories with the `-config` flag:
+
+```bash
+vault server -config=/etc/vault/vault.hcl
+vault server -config=/etc/vault/conf.d/
+```
+
+When you point to a directory, Vault loads all `.hcl` and `.json` files in that directory and merges them.
+
+<Note>
+Many top-level settings can also be overridden with environment variables. Environment variable values take precedence over the equivalent config-file values where documented.
+</Note>
+
+## HCL configuration file format
+
+Vault uses HCL for its configuration files. HCL is a human-readable configuration language that is also compatible with JSON. You can use either format — mixed use is supported across files in the same directory.
+
+```hcl
+# Top-level setting
+ui = true
+
+# Block stanza
+listener "tcp" {
+  address     = "0.0.0.0:8200"
+  tls_disable = true
+}
+
+storage "raft" {
+  path    = "/opt/vault/data"
+  node_id = "vault-node-1"
+}
+```
+
+## Configuration stanzas
+
+### `listener`
+
+Defines a network listener. Vault supports `tcp` and `unix` listener types. Most deployments use `tcp`.
+
+```hcl
+listener "tcp" {
+  address       = "0.0.0.0:8200"
+  tls_cert_file = "/etc/vault/tls/vault.crt"
+  tls_key_file  = "/etc/vault/tls/vault.key"
+}
+```
+
+**TLS options**
+
+| Key | Description |
+|-----|-------------|
+| `tls_disable` | Set to `true` to disable TLS. Not recommended for production. |
+| `tls_cert_file` | Path to the PEM-encoded TLS certificate. |
+| `tls_key_file` | Path to the PEM-encoded private key. |
+| `tls_client_ca_file` | CA certificate for verifying client certificates (mTLS). |
+| `tls_require_and_verify_client_cert` | Set to `true` to require and verify client certificates. |
+| `tls_min_version` | Minimum TLS version: `tls10`, `tls11`, `tls12`, `tls13`. Defaults to `tls12`. |
+| `tls_max_version` | Maximum TLS version. |
+| `tls_cipher_suites` | Comma-separated list of TLS cipher suite names. |
+| `tls_disable_client_certs` | Set to `true` to disable requesting client certificates entirely. |
+
+**Other listener options**
+
+| Key | Description |
+|-----|-------------|
+| `address` | TCP address and port to bind. Default: `127.0.0.1:8200`. |
+| `cluster_address` | Address for cluster server-to-server communication. Default: one port above `address`. |
+| `max_request_size` | Maximum allowed request body size in bytes. |
+| `max_request_duration` | Maximum duration for a request (e.g., `90s`). |
+| `proxy_protocol_behavior` | PROXY protocol support: `use_always`, `allow_authorized`, `deny_unauthorized`. |
+| `cors_enabled` | Enable CORS. |
+| `cors_allowed_origins` | List of allowed CORS origins. |
+
+---
+
+### `storage`
+
+Defines where Vault persists its encrypted data. Only one `storage` block is allowed per configuration. Vault supports the following storage backends:
+
+<Tabs>
+  <Tab title="Raft (recommended)">
+    Integrated (Raft) storage is the recommended storage backend. It requires no external dependencies and supports high availability natively.
+
+    ```hcl
+    storage "raft" {
+      path    = "/opt/vault/data"
+      node_id = "vault-node-1"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `path` | Directory where Raft data is stored. **Required.** Also set via `VAULT_RAFT_PATH`. |
+    | `node_id` | Unique identifier for this node. Also set via `VAULT_RAFT_NODE_ID`. |
+    | `retry_join` | Address of an existing cluster node to join. |
+    | `max_entry_size` | Maximum size in bytes for a Raft log entry. |
+    | `autopilot_reconcile_interval` | How often autopilot reconciles the cluster state. |
+    | `autopilot_update_interval` | How often autopilot checks for health updates. |
+
+    <Note>
+    When using Raft storage, you must set `api_addr` and `cluster_addr` at the top level of the configuration.
+    </Note>
+  </Tab>
+  <Tab title="Consul">
+    Consul storage is a highly available backend that stores Vault data in HashiCorp Consul's KV store.
+
+    ```hcl
+    storage "consul" {
+      address = "127.0.0.1:8500"
+      path    = "vault/"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `address` | Address of the Consul agent. Defaults to the `CONSUL_HTTP_ADDR` env var. |
+    | `path` | Key prefix in Consul KV. Defaults to `vault/`. |
+    | `scheme` | `http` or `https`. |
+    | `token` | ACL token for Consul authentication. |
+    | `session_ttl` | Vault lock session TTL. |
+    | `lock_wait_time` | Duration to wait for a lock before retrying. |
+    | `consistency_mode` | `default` or `strong` consistency. Defaults to `default`. |
+    | `max_parallel` | Maximum concurrent Consul operations. |
+  </Tab>
+  <Tab title="Filesystem">
+    The file backend is a simple single-node backend. It does not support high availability.
+
+    ```hcl
+    storage "file" {
+      path = "/opt/vault/data"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `path` | Directory for storage files. **Required.** |
+  </Tab>
+  <Tab title="In-memory">
+    The `inmem` backend stores all data in memory. All data is lost on restart. Use it only in testing or dev mode.
+
+    ```hcl
+    storage "inmem" {}
+    ```
+  </Tab>
+</Tabs>
+
+**Other supported backends** (available physical backends from the source):
+
+`aerospike`, `alicloudoss`, `azure`, `cassandra`, `cockroachdb`, `couchdb`, `dynamodb`, `etcd`, `foundationdb`, `gcs`, `manta`, `mssql`, `mysql`, `oci`, `postgresql`, `s3`, `spanner`, `swift`, `zookeeper`.
+
+---
+
+### `seal`
+
+The `seal` stanza configures auto-unseal, which delegates the unsealing process to an external key management service. Without a `seal` stanza, Vault uses Shamir's Secret Sharing (manual unseal).
+
+<Tabs>
+  <Tab title="AWS KMS">
+    ```hcl
+    seal "awskms" {
+      region     = "us-east-1"
+      kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/mrk-abc123"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `region` | AWS region of the KMS key. |
+    | `kms_key_id` | ARN or key ID of the AWS KMS key. |
+    | `endpoint` | Custom KMS endpoint URL. |
+    | `access_key` | AWS access key ID. Prefer IAM roles in production. |
+    | `secret_key` | AWS secret access key. Prefer IAM roles in production. |
+  </Tab>
+  <Tab title="Azure Key Vault">
+    ```hcl
+    seal "azurekeyvault" {
+      vault_name = "my-vault"
+      key_name   = "vault-unseal-key"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `vault_name` | Name of the Azure Key Vault. |
+    | `key_name` | Name of the key within the vault. |
+    | `environment` | Azure cloud environment (e.g., `AZUREPUBLICCLOUD`). |
+    | `tenant_id` | Azure tenant ID. |
+    | `client_id` | Azure client application ID. |
+    | `client_secret` | Azure client secret. Prefer managed identity in production. |
+  </Tab>
+  <Tab title="GCP CKMS">
+    ```hcl
+    seal "gcpckms" {
+      project    = "my-gcp-project"
+      region     = "global"
+      key_ring   = "vault-ring"
+      crypto_key = "vault-unseal-key"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `project` | GCP project ID. |
+    | `region` | Region or `global`. |
+    | `key_ring` | Name of the key ring. |
+    | `crypto_key` | Name of the crypto key. |
+  </Tab>
+  <Tab title="Vault Transit (seal wrap)">
+    Use another Vault cluster's Transit secrets engine to unseal.
+
+    ```hcl
+    seal "transit" {
+      address         = "https://vault-transit.example.com:8200"
+      token           = "s.transit-token"
+      key_name        = "unseal-key"
+      mount_path      = "transit/"
+    }
+    ```
+
+    | Key | Description |
+    |-----|-------------|
+    | `address` | Address of the Transit Vault cluster. |
+    | `token` | Authentication token with encrypt/decrypt access. |
+    | `key_name` | Name of the Transit key. |
+    | `mount_path` | Mount path for the Transit engine. Defaults to `transit/`. |
+  </Tab>
+</Tabs>
+
+<Warning>
+Store seal configuration credentials (tokens, secrets, keys) using environment variables or IAM roles rather than plaintext in config files when possible.
+</Warning>
+
+---
+
+### `telemetry`
+
+The `telemetry` stanza configures metrics collection and export.
+
+```hcl
+telemetry {
+  prometheus_retention_time = "24h"
+  disable_hostname          = true
+  statsd_address            = "127.0.0.1:8125"
+}
+```
+
+| Key | Description |
+|-----|-------------|
+| `statsite_address` | Address of a Statsite metrics aggregation server. |
+| `statsd_address` | Address of a StatsD metrics server. |
+| `dogstatsd_addr` | Address of a DogStatsD instance. |
+| `dogstatsd_tags` | List of global tags for DogStatsD (e.g., `["env:prod"]`). |
+| `prometheus_retention_time` | Retention duration for in-memory Prometheus metrics. Default: `24h`. |
+| `disable_hostname` | Omit the hostname prefix from metrics. Default: `false`. |
+| `enable_hostname_label` | Add hostname as a metric label instead of a prefix. |
+| `metrics_prefix` | Custom prefix for all metrics. |
+| `usage_gauge_period` | How often usage gauges are calculated. Default: `10m`. |
+| `maximum_gauge_cardinality` | Maximum number of gauge label value combinations. Default: `500`. |
+| `stackdriver_project_id` | GCP project for Stackdriver metrics. |
+| `stackdriver_location` | GCP or AWS region for Stackdriver. |
+| `stackdriver_namespace` | Namespace identifier (e.g., cluster name) for Stackdriver. |
+
+---
+
+### Logging
+
+Configure logging at the top level of the config file. These values can also be set via environment variables.
+
+| Key | Env variable | Description |
+|-----|-------------|-------------|
+| `log_level` | `VAULT_LOG_LEVEL` | Verbosity: `trace`, `debug`, `info`, `warn`, `error`. Default: `info`. |
+| `log_format` | `VAULT_LOG_FORMAT` | Format: `standard` or `json`. Default: `standard`. |
+| `log_file` | — | Path to a log file. If set, Vault writes logs to the file in addition to stderr. |
+| `log_rotate_bytes` | — | Maximum size in bytes before rotating the log file. |
+| `log_rotate_duration` | — | Duration between log rotations (e.g., `24h`). |
+| `log_rotate_max_files` | — | Maximum number of rotated log files to keep. |
+
+---
+
+### `api_addr` and `cluster_addr`
+
+These top-level settings tell Vault what addresses to advertise to clients and peers.
+
+| Key | Env variable | Description |
+|-----|-------------|-------------|
+| `api_addr` | `VAULT_API_ADDR` | Full URL that clients should use to reach this node (e.g., `https://vault.example.com:8200`). Required for cluster redirects. |
+| `cluster_addr` | `VAULT_CLUSTER_ADDR` | Full URL for server-to-server cluster communication (e.g., `https://vault.example.com:8201`). Required when using Raft storage. |
+
+---
+
+### `ui`
+
+Enable the built-in web UI:
+
+```hcl
+ui = true
+```
+
+The UI is served from the same port as the API (default `8200`) at the path `/ui/`.
+
+---
+
+## Complete configuration examples
+
+<Tabs>
+  <Tab title="Dev / local testing">
+    This matches the configuration Vault uses internally for `vault server -dev`:
+
+    ```hcl
+    disable_mlock = true
+    ui            = true
+
+    listener "tcp" {
+      address   = "127.0.0.1:8200"
+      tls_disable = true
+    }
+
+    storage "inmem" {}
+
+    telemetry {
+      prometheus_retention_time = "24h"
+      disable_hostname          = true
+    }
+    ```
+  </Tab>
+  <Tab title="Single-node production">
+    A minimal production-ready configuration using Raft storage and TLS:
+
+    ```hcl
+    ui            = true
+    disable_mlock = false
+
+    log_level  = "info"
+    log_format = "json"
+
+    api_addr     = "https://vault.example.com:8200"
+    cluster_addr = "https://vault.example.com:8201"
+
+    listener "tcp" {
+      address       = "0.0.0.0:8200"
+      tls_cert_file = "/etc/vault/tls/vault.crt"
+      tls_key_file  = "/etc/vault/tls/vault.key"
+      tls_min_version = "tls12"
+    }
+
+    storage "raft" {
+      path    = "/opt/vault/data"
+      node_id = "vault-node-1"
+    }
+
+    seal "awskms" {
+      region     = "us-east-1"
+      kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/mrk-abc123"
+    }
+
+    telemetry {
+      prometheus_retention_time = "24h"
+      disable_hostname          = false
+    }
+    ```
+  </Tab>
+  <Tab title="Multi-node Raft cluster">
+    Three-node Raft cluster with auto-join:
+
+    ```hcl
+    ui            = true
+    disable_mlock = false
+
+    log_level  = "info"
+    log_format = "json"
+
+    api_addr     = "https://vault-1.example.com:8200"
+    cluster_addr = "https://vault-1.example.com:8201"
+
+    listener "tcp" {
+      address       = "0.0.0.0:8200"
+      tls_cert_file = "/etc/vault/tls/vault.crt"
+      tls_key_file  = "/etc/vault/tls/vault.key"
+    }
+
+    storage "raft" {
+      path    = "/opt/vault/data"
+      node_id = "vault-1"
+
+      retry_join {
+        leader_api_addr = "https://vault-2.example.com:8200"
+      }
+      retry_join {
+        leader_api_addr = "https://vault-3.example.com:8200"
+      }
+    }
+
+    seal "awskms" {
+      region     = "us-east-1"
+      kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/mrk-abc123"
+    }
+    ```
+
+    Set `node_id` and `api_addr`/`cluster_addr` to the appropriate values on each node.
+  </Tab>
+</Tabs>
+
+## Configuration via environment variables
+
+Many configuration file settings have corresponding environment variables. Environment variables are useful for secrets and deployment-specific values that you don't want in version-controlled config files.
+
+<AccordionGroup>
+  <Accordion title="Listener and network">
+    | Variable | Config equivalent |
+    |----------|------------------|
+    | `VAULT_API_ADDR` | `api_addr` |
+    | `VAULT_CLUSTER_ADDR` | `cluster_addr` |
+  </Accordion>
+  <Accordion title="Logging">
+    | Variable | Config equivalent |
+    |----------|------------------|
+    | `VAULT_LOG_LEVEL` | `log_level` |
+    | `VAULT_LOG_FORMAT` | `log_format` |
+  </Accordion>
+  <Accordion title="Raft storage">
+    | Variable | Config equivalent |
+    |----------|------------------|
+    | `VAULT_RAFT_PATH` | `storage "raft" { path }` |
+    | `VAULT_RAFT_NODE_ID` | `storage "raft" { node_id }` |
+    | `VAULT_RAFT_MAX_BATCH_ENTRIES` | `max_batch_entries` (internal) |
+    | `VAULT_RAFT_MAX_BATCH_SIZE_BYTES` | `max_batch_size` (internal) |
+    | `VAULT_RAFT_FREELIST_TYPE` | BoltDB freelist type: `array` or `map`. |
+    | `VAULT_RAFT_FREELIST_SYNC` | Enable BoltDB freelist sync if set. |
+  </Accordion>
+  <Accordion title="Dev mode">
+    | Variable | Config equivalent |
+    |----------|------------------|
+    | `VAULT_DEV_ROOT_TOKEN_ID` | `-dev-root-token-id` flag |
+    | `VAULT_DEV_LISTEN_ADDRESS` | `-dev-listen-address` flag (default `127.0.0.1:8200`) |
+  </Accordion>
+</AccordionGroup>

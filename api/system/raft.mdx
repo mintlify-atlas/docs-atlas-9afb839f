@@ -1,0 +1,302 @@
+---
+title: '/sys/storage/raft'
+description: 'API reference for /sys/storage/raft endpoints to join, manage peers, and take snapshots of the integrated Raft storage.'
+keywords: ['vault', 'raft', 'sys/storage/raft', 'snapshot', 'autopilot', 'join']
+---
+
+The integrated Raft storage backend provides highly available, replicated storage without an external dependency. These endpoints manage cluster membership, snapshots, and autopilot configuration.
+
+## Join the Raft cluster
+
+Adds the local Vault node to an existing Raft cluster. Call this endpoint on a new node before it can serve requests.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/storage/raft/join`
+
+<Note>
+This endpoint does not require authentication. It must be called before Vault is initialized on the joining node.
+</Note>
+
+### Request body
+
+<ParamField body="leader_api_addr" type="string" required>
+  The HTTPS address of the current cluster leader (e.g. `https://vault-leader:8200`).
+</ParamField>
+
+<ParamField body="leader_ca_cert" type="string">
+  PEM-encoded CA certificate to verify the leader's TLS certificate.
+</ParamField>
+
+<ParamField body="leader_client_cert" type="string">
+  PEM-encoded client certificate for mutual TLS with the leader.
+</ParamField>
+
+<ParamField body="leader_client_key" type="string">
+  PEM-encoded private key for the client certificate.
+</ParamField>
+
+<ParamField body="retry" type="boolean" default="false">
+  Retry joining until successful. Useful when bringing up multiple nodes simultaneously.
+</ParamField>
+
+<ParamField body="non_voter" type="boolean" default="false">
+  Join as a non-voting member (read replica).
+</ParamField>
+
+<ParamField body="auto_join" type="string">
+  An Auto-join provider string (e.g. `provider=aws region=us-east-1 tag_key=vault tag_value=cluster`) for automatic leader discovery.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --request POST \
+  --data '{
+    "leader_api_addr": "https://vault-leader:8200",
+    "retry": true
+  }' \
+  http://127.0.0.1:8200/v1/sys/storage/raft/join
+```
+
+```go Go SDK
+resp, err := client.Sys().RaftJoin(&api.RaftJoinRequest{
+    LeaderAPIAddr: "https://vault-leader:8200",
+    Retry:         true,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("Joined:", resp.Joined)
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{ "joined": true }
+```
+
+<ResponseField name="joined" type="boolean">Whether the join was successful.</ResponseField>
+
+## List Raft peers
+
+Returns a list of all nodes in the Raft cluster.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/storage/raft/configuration`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/storage/raft/configuration
+```
+
+```go Go SDK
+peers, err := client.Logical().Read("sys/storage/raft/configuration")
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+## Remove a Raft peer
+
+Removes a node from the Raft cluster by its node ID. Use this to remove a dead or decommissioned node.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/storage/raft/remove-peer`
+
+### Request body
+
+<ParamField body="server_id" type="string" required>
+  The node ID of the peer to remove.
+</ParamField>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{"server_id": "vault-node-2"}' \
+  http://127.0.0.1:8200/v1/sys/storage/raft/remove-peer
+```
+
+```go Go SDK
+_, err := client.Logical().Write("sys/storage/raft/remove-peer", map[string]interface{}{
+    "server_id": "vault-node-2",
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+**Response:** `204 No Content`
+
+## Take a snapshot
+
+Creates a point-in-time snapshot of the Raft data and streams it as a gzipped tar archive.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/storage/raft/snapshot`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --output vault-snapshot.snap \
+  http://127.0.0.1:8200/v1/sys/storage/raft/snapshot
+```
+
+```go Go SDK
+f, err := os.Create("vault-snapshot.snap")
+if err != nil {
+    log.Fatal(err)
+}
+defer f.Close()
+
+err = client.Sys().RaftSnapshot(f)
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+<Note>
+This request is always forwarded to the active node. The snapshot is cryptographically sealed; it can only be restored to a cluster with a compatible seal configuration.
+</Note>
+
+## Restore a snapshot
+
+Restores a previously taken Raft snapshot. The cluster is returned to the state captured in the snapshot.
+
+**Method:** `POST`  
+**Path:** `/v1/sys/storage/raft/snapshot`
+
+<Warning>
+Restoring a snapshot replaces all current Raft data. This operation is irreversible.
+</Warning>
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data-binary @vault-snapshot.snap \
+  http://127.0.0.1:8200/v1/sys/storage/raft/snapshot
+```
+
+```go Go SDK
+f, err := os.Open("vault-snapshot.snap")
+if err != nil {
+    log.Fatal(err)
+}
+defer f.Close()
+
+err = client.Sys().RaftSnapshotRestore(f, false)
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>
+
+## Autopilot state
+
+Returns the current Raft autopilot state, including server health and leadership info.
+
+**Method:** `GET`  
+**Path:** `/v1/sys/storage/raft/autopilot/state`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/storage/raft/autopilot/state
+```
+
+```go Go SDK
+state, err := client.Sys().RaftAutopilotState()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("Healthy:", state.Healthy)
+for id, server := range state.Servers {
+    fmt.Printf("  %s: %s\n", id, server.Status)
+}
+```
+</CodeGroup>
+
+**Response (200)**
+
+```json
+{
+  "data": {
+    "healthy": true,
+    "failure_tolerance": 1,
+    "leader": "vault-node-1",
+    "voters": ["vault-node-1", "vault-node-2", "vault-node-3"],
+    "servers": {
+      "vault-node-1": {
+        "id": "vault-node-1",
+        "healthy": true,
+        "status": "leader",
+        "version": "1.18.0"
+      }
+    }
+  }
+}
+```
+
+## Autopilot configuration
+
+### Read autopilot configuration
+
+**Method:** `GET`  
+**Path:** `/v1/sys/storage/raft/autopilot/configuration`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/sys/storage/raft/autopilot/configuration
+```
+
+```go Go SDK
+cfg, err := client.Sys().RaftAutopilotConfiguration()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println("Cleanup dead servers:", cfg.CleanupDeadServers)
+```
+</CodeGroup>
+
+### Update autopilot configuration
+
+**Method:** `POST`  
+**Path:** `/v1/sys/storage/raft/autopilot/configuration`
+
+<CodeGroup>
+```bash curl
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{
+    "cleanup_dead_servers": true,
+    "max_trailing_logs": 1000,
+    "min_quorum": 3
+  }' \
+  http://127.0.0.1:8200/v1/sys/storage/raft/autopilot/configuration
+```
+
+```go Go SDK
+err := client.Sys().PutRaftAutopilotConfiguration(&api.AutopilotConfig{
+    CleanupDeadServers: true,
+    MaxTrailingLogs:    1000,
+    MinQuorum:          3,
+})
+if err != nil {
+    log.Fatal(err)
+}
+```
+</CodeGroup>

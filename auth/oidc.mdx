@@ -1,0 +1,148 @@
+---
+title: 'OIDC/JWT auth method'
+description: 'The OIDC/JWT auth method lets users authenticate to Vault via an OpenID Connect provider or by presenting a signed JWT.'
+keywords: ['vault', 'oidc', 'jwt', 'auth', 'oauth2', 'openid connect']
+---
+
+The OIDC/JWT auth method supports two authentication flows:
+
+- **OIDC**: Vault redirects the user to an OpenID Connect provider (such as Auth0, Okta, Google, Azure AD, or GitHub) to complete a browser-based login. Vault receives the resulting ID token and validates it.
+- **JWT**: A client presents a signed JWT directly to Vault. Vault verifies the signature against a JWKS endpoint or a configured public key.
+
+## Enable the method
+
+```bash
+vault auth enable oidc
+```
+
+To use JWT-only mode without an OIDC discovery endpoint, mount it as a JWT method:
+
+```bash
+vault auth enable jwt
+```
+
+## Configure OIDC
+
+```bash
+vault write auth/oidc/config \
+  oidc_discovery_url=https://accounts.google.com \
+  oidc_client_id=your-client-id \
+  oidc_client_secret=your-client-secret \
+  default_role=default
+```
+
+### OIDC configuration parameters
+
+| Parameter | Description |
+|---|---|
+| `oidc_discovery_url` | URL of the OIDC provider's discovery endpoint (without `/.well-known/openid-configuration`). |
+| `oidc_client_id` | Client ID registered with the OIDC provider. |
+| `oidc_client_secret` | Client secret for the OIDC client. |
+| `oidc_scopes` | Space-separated list of OIDC scopes to request (defaults to `openid`). |
+| `default_role` | Role to use if the login request does not specify one. |
+| `oidc_discovery_ca_pem` | PEM-encoded CA certificate to trust for the OIDC discovery URL. |
+| `jwks_url` | JWKS URL for JWT validation (use instead of `oidc_discovery_url` for JWT-only mode). |
+| `jwt_validation_pubkeys` | PEM-encoded public keys for JWT validation (alternative to `jwks_url`). |
+| `jwt_supported_algs` | Allowed JWT signing algorithms. Defaults to `RS256`. |
+
+## Configure JWT
+
+For JWT-only mode, provide a JWKS URL or static public keys instead of OIDC discovery:
+
+```bash
+vault write auth/jwt/config \
+  jwks_url=https://auth.example.com/.well-known/jwks.json \
+  default_role=default
+```
+
+## Create a role
+
+Roles map claims in the OIDC/JWT token to Vault policies:
+
+```bash
+vault write auth/oidc/role/default \
+  user_claim=sub \
+  allowed_redirect_uris=http://localhost:8250/oidc/callback \
+  token_policies=default,my-app-policy \
+  token_ttl=1h
+```
+
+### Role parameters
+
+| Parameter | Description |
+|---|---|
+| `user_claim` | JWT claim to use as the user alias in Vault (for example, `sub`, `email`). Required. |
+| `allowed_redirect_uris` | Redirect URIs allowed during OIDC authentication. Required for OIDC roles. |
+| `bound_audiences` | Audiences (`aud` claim) the JWT must contain. |
+| `bound_claims` | Map of claims and expected values that the JWT must contain. |
+| `bound_subject` | Expected value of the `sub` claim. |
+| `claim_mappings` | Map JWT claims to Vault token metadata. |
+| `groups_claim` | JWT claim to use for group alias lookup (for example, `groups`). |
+| `oidc_scopes` | OIDC scopes to request for this role. Merged with the method-level scopes. |
+| `token_policies` | Policies attached to the issued token. |
+| `token_ttl` | Default TTL for issued tokens. |
+| `token_max_ttl` | Maximum lifetime for issued tokens. |
+
+## Log in with OIDC
+
+<Tabs>
+  <Tab title="CLI">
+    The CLI opens a browser window to complete the OIDC flow:
+
+    ```bash
+    vault login -method=oidc role=default
+    ```
+
+    Vault starts a local callback server, redirects you to the provider, and captures the token when you return.
+  </Tab>
+  <Tab title="Browser (Vault UI)">
+    Navigate to the Vault UI and select your OIDC method. The UI handles the browser redirect automatically.
+  </Tab>
+  <Tab title="API">
+    Initiate the OIDC flow to get the authorization URL:
+
+    ```bash
+    curl --request POST \
+      --data '{"role": "default", "redirect_uri": "http://localhost:8250/oidc/callback"}' \
+      https://vault.example.com/v1/auth/oidc/oidc/auth_url
+    ```
+
+    Redirect the user to the returned URL, then exchange the authorization code at the callback endpoint.
+  </Tab>
+</Tabs>
+
+## Log in with JWT
+
+Present a signed JWT directly:
+
+```bash
+vault write auth/jwt/login \
+  role=default \
+  jwt=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...
+```
+
+Via the API:
+
+```bash
+curl --request POST \
+  --data "{\"role\":\"default\",\"jwt\":\"$TOKEN\"}" \
+  https://vault.example.com/v1/auth/jwt/login
+```
+
+## Binding claims
+
+Use `bound_claims` to restrict which tokens Vault accepts. For example, restrict to tokens issued by a specific GitHub Actions repository:
+
+```bash
+vault write auth/jwt/role/github-actions \
+  role_type=jwt \
+  user_claim=sub \
+  bound_claims_type=glob \
+  bound_claims='{ "repository": "my-org/my-repo", "ref": "refs/heads/main" }' \
+  token_policies=ci-policy \
+  token_ttl=5m
+```
+
+<Info>
+  GitHub Actions, GitLab CI, and similar platforms emit OIDC tokens you can use with this method to achieve keyless, secretless authentication in CI/CD pipelines.
+</Info>

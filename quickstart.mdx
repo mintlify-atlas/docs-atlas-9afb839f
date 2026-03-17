@@ -1,80 +1,283 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Install Vault, start a dev server, and store and read your first secret in under five minutes.
+keywords: [vault, quickstart, install, dev server, kv, secrets, go sdk]
 ---
 
-## Get started in three steps
+This guide gets Vault running on your machine and walks you through storing and retrieving a secret using the CLI, the HTTP API, and the Go SDK.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+- A terminal with `curl` and `bash` available
+- For the Go SDK section: Go 1.21 or later
+- For Docker install: Docker Desktop or Docker Engine
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+## Install Vault
 
-### Step 2: Deploy your changes
+<Tabs>
+  <Tab title="Binary download">
+    Download the precompiled binary for your platform from the [Vault releases page](https://releases.hashicorp.com/vault/), unzip it, and move it onto your `PATH`.
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```bash
+    # Example for Linux amd64 — replace the version as needed
+    curl -Lo vault.zip https://releases.hashicorp.com/vault/1.17.0/vault_1.17.0_linux_amd64.zip
+    unzip vault.zip
+    sudo mv vault /usr/local/bin/
+    vault version
+    ```
+  </Tab>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Tab title="Homebrew (macOS / Linux)">
+    ```bash
+    brew tap hashicorp/tap
+    brew install hashicorp/tap/vault
+    vault version
+    ```
+  </Tab>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Tab title="Docker">
+    ```bash
+    docker pull hashicorp/vault:latest
+    ```
 
-### Step 3: Go live
+    When using Docker you will run the commands inside the container or configure `VAULT_ADDR` to point at the exposed port on `localhost`.
+  </Tab>
+</Tabs>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+## Start a dev server
+
+The dev server is an in-memory Vault instance intended for local experimentation. It starts pre-initialized, pre-unsealed, and with a root token already printed to stdout. **Do not use the dev server in production** — all data is lost on restart.
+
+<Tabs>
+  <Tab title="Binary">
+    ```bash
+    vault server -dev
+    ```
+  </Tab>
+
+  <Tab title="Docker">
+    ```bash
+    docker run --rm --cap-add=IPC_LOCK \
+      -e VAULT_DEV_ROOT_TOKEN_ID=root \
+      -p 8200:8200 \
+      hashicorp/vault:latest
+    ```
+  </Tab>
+</Tabs>
+
+Vault prints output similar to:
+
+```
+==> Vault server configuration:
+
+             Api Address: http://127.0.0.1:8200
+                 Caveats: Vault is running in dev mode!
+              Unseal Key: <key>
+                  Token : root
+```
+
+<Warning>
+  The dev server stores everything in memory. All secrets and configuration are lost when the process exits.
+</Warning>
+
+## Set environment variables
+
+Open a new terminal. Set `VAULT_ADDR` to the API address and `VAULT_TOKEN` to the root token printed above.
+
+```bash
+export VAULT_ADDR='http://127.0.0.1:8200'
+export VAULT_TOKEN='root'
+```
+
+Verify connectivity:
+
+```bash
+vault status
+```
+
+You should see `Sealed: false`.
+
+## Store and read secrets
+
+<Steps>
+  <Step title="Write a secret">
+    The dev server mounts a KV v2 secrets engine at `secret/`. Write a secret with two fields:
+
+    ```bash
+    vault kv put secret/myapp username="app" password="s3cr3t"
+    ```
+
+    Vault responds with the version metadata:
+
+    ```
+    == Secret Path ==
+    secret/data/myapp
+
+    ======= Metadata =======
+    Key              Value
+    ---              -----
+    created_time     2024-01-15T10:00:00Z
+    custom_metadata  <nil>
+    deletion_time    n/a
+    destroyed        false
+    version          1
+    ```
+  </Step>
+
+  <Step title="Read the secret back">
+    ```bash
+    vault kv get secret/myapp
+    ```
+
+    Output:
+
+    ```
+    == Secret Path ==
+    secret/data/myapp
+
+    ======= Metadata =======
+    Key              Value
+    ---              -----
+    version          1
+
+    ====== Data ======
+    Key         Value
+    ---         -----
+    password    s3cr3t
+    username    app
+    ```
+  </Step>
+
+  <Step title="Read a single field">
+    Use `-field` to extract just one value — useful in scripts:
+
+    ```bash
+    vault kv get -field=password secret/myapp
+    ```
+  </Step>
+
+  <Step title="Delete the secret">
+    ```bash
+    vault kv delete secret/myapp
+    ```
+  </Step>
+</Steps>
+
+## Use the HTTP API
+
+Vault exposes a full HTTP API. The token is passed in the `X-Vault-Token` header.
+
+```bash
+# Write a secret
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST \
+  --data '{"data": {"username": "app", "password": "s3cr3t"}}' \
+  http://127.0.0.1:8200/v1/secret/data/myapp
+```
+
+```bash
+# Read the secret
+curl \
+  --header "X-Vault-Token: $VAULT_TOKEN" \
+  http://127.0.0.1:8200/v1/secret/data/myapp
+```
+
+The response is JSON:
+
+```json
+{
+  "request_id": "...",
+  "data": {
+    "data": {
+      "password": "s3cr3t",
+      "username": "app"
+    },
+    "metadata": {
+      "created_time": "2024-01-15T10:00:00Z",
+      "version": 1
+    }
+  }
+}
+```
+
+<Note>
+  The KV v2 engine wraps the secret data under a nested `data` key. The path used in the API is `secret/data/<path>`, while the CLI command uses `secret/<path>` as a convenience.
+</Note>
+
+## Use the Go SDK
+
+The Go client is available at `github.com/hashicorp/vault/api`. Install it:
+
+```bash
+go get github.com/hashicorp/vault/api
+```
+
+The example below connects to the dev server, writes a secret, then reads it back.
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	vaultapi "github.com/hashicorp/vault/api"
+)
+
+func main() {
+	// Configure the client — VAULT_ADDR and VAULT_TOKEN are read from the environment.
+	cfg := vaultapi.DefaultConfig()
+	client, err := vaultapi.NewClient(cfg)
+	if err != nil {
+		log.Fatalf("unable to create Vault client: %v", err)
+	}
+
+	ctx := context.Background()
+	kv := client.KVv2("secret")
+
+	// Write a secret.
+	_, err = kv.Put(ctx, "myapp", map[string]interface{}{
+		"username": "app",
+		"password": "s3cr3t",
+	})
+	if err != nil {
+		log.Fatalf("unable to write secret: %v", err)
+	}
+
+	// Read the secret back.
+	secret, err := kv.Get(ctx, "myapp")
+	if err != nil {
+		log.Fatalf("unable to read secret: %v", err)
+	}
+
+	username, ok := secret.Data["username"].(string)
+	if !ok {
+		log.Fatal("value type assertion failed")
+	}
+	fmt.Printf("username: %s\n", username)
+}
+```
+
+Run the example:
+
+```bash
+VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=root go run main.go
+# username: app
+```
+
+<Tip>
+  `vaultapi.DefaultConfig()` automatically reads `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_CACERT`, and other standard environment variables, so you rarely need to set them in code.
+</Tip>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Core concepts" icon="book-open" href="/concepts">
+    Understand secrets engines, auth methods, policies, tokens, and leases.
+  </Card>
+  <Card title="Introduction" icon="house" href="/introduction">
+    Learn what Vault is and what problems it solves.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
