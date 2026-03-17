@@ -1,0 +1,214 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "HashiCorp Vault",
+  "projectDescription": "A tool for secrets management, encryption as a service, and privileged access management that provides secure storage, dynamic secrets, and data encryption.",
+  "theme": "aspen",
+  "primaryColor": "#040404",
+  "lightColor": null,
+  "darkColor": "#040404",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "concepts"
+            ]
+          },
+          {
+            "group": "Installation & Setup",
+            "pages": [
+              "installation/overview",
+              "installation/docker",
+              "installation/configuration"
+            ]
+          },
+          {
+            "group": "Auth Methods",
+            "pages": [
+              "auth/overview",
+              "auth/token",
+              "auth/userpass",
+              "auth/approle",
+              "auth/aws",
+              "auth/kubernetes",
+              "auth/ldap",
+              "auth/github",
+              "auth/cert",
+              "auth/oidc"
+            ]
+          },
+          {
+            "group": "Secrets Engines",
+            "pages": [
+              "secrets/overview",
+              "secrets/kv",
+              "secrets/database",
+              "secrets/aws",
+              "secrets/pki",
+              "secrets/ssh",
+              "secrets/transit",
+              "secrets/totp",
+              "secrets/consul",
+              "secrets/nomad"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/server",
+              "operations/seal-unseal",
+              "operations/ha",
+              "operations/raft",
+              "operations/replication",
+              "operations/audit"
+            ]
+          },
+          {
+            "group": "Security",
+            "pages": [
+              "security/policies",
+              "security/namespaces",
+              "security/tokens",
+              "security/leases",
+              "security/mfa"
+            ]
+          },
+          {
+            "group": "Agent & Proxy",
+            "pages": [
+              "agent/overview",
+              "agent/configuration",
+              "proxy/overview"
+            ]
+          },
+          {
+            "group": "Plugins",
+            "pages": [
+              "plugins/overview",
+              "plugins/register",
+              "plugins/develop"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "CLI Reference",
+        "groups": [
+          {
+            "group": "Core Commands",
+            "pages": [
+              "cli/overview",
+              "cli/server",
+              "cli/status",
+              "cli/login",
+              "cli/token"
+            ]
+          },
+          {
+            "group": "Secrets Commands",
+            "pages": [
+              "cli/kv",
+              "cli/secrets",
+              "cli/lease"
+            ]
+          },
+          {
+            "group": "Auth Commands",
+            "pages": [
+              "cli/auth"
+            ]
+          },
+          {
+            "group": "Operator Commands",
+            "pages": [
+              "cli/operator",
+              "cli/operator-init",
+              "cli/operator-unseal",
+              "cli/operator-seal",
+              "cli/operator-raft"
+            ]
+          },
+          {
+            "group": "Policy & Audit Commands",
+            "pages": [
+              "cli/policy",
+              "cli/audit",
+              "cli/namespace"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication",
+              "api/error-codes"
+            ]
+          },
+          {
+            "group": "System Backend",
+            "pages": [
+              "api/system/auth",
+              "api/system/mounts",
+              "api/system/policy",
+              "api/system/health",
+              "api/system/init",
+              "api/system/seal",
+              "api/system/audit",
+              "api/system/leases",
+              "api/system/plugins",
+              "api/system/raft"
+            ]
+          },
+          {
+            "group": "Go SDK",
+            "pages": [
+              "api/sdk/client",
+              "api/sdk/logical",
+              "api/sdk/auth",
+              "api/sdk/kv"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Secure secret storage with encryption at rest",
+    "Dynamic secrets generation for AWS, databases, and more",
+    "Data encryption and decryption as a service via Transit secrets engine",
+    "Fine-grained access control with policy-based authorization",
+    "Multiple auth methods: token, AppRole, AWS, Kubernetes, LDAP, OIDC, and more",
+    "Automatic secret leasing and revocation",
+    "Detailed audit logging for all operations",
+    "High availability with Raft integrated storage",
+    "Namespaces for multi-tenancy (Enterprise)",
+    "Plugin system for extensible auth methods and secrets engines"
+  ],
+  "publicApiSurface": [
+    "vault server — Start a Vault server",
+    "vault login — Authenticate to Vault",
+    "vault kv get/put/delete/list — KV secrets CRUD",
+    "vault secrets enable/disable/list — Manage secrets engines",
+    "vault auth enable/disable/list — Manage auth methods",
+    "vault token create/renew/revoke — Token management",
+    "vault policy read/write/delete — Policy management",
+    "vault operator init/unseal/seal — Operator lifecycle",
+    "vault operator raft — Raft cluster management",
+    "vault audit enable/disable — Audit device management",
+    "GET/POST /v1/{path} — HTTP API for all Vault operations",
+    "github.com/hashicorp/vault/api.Client — Go client SDK",
+    "github.com/hashicorp/vault/sdk/logical.Backend — Plugin backend interface",
+    "github.com/hashicorp/vault/sdk/framework.Backend — Plugin framework",
+    "github.com/hashicorp/vault/sdk/database.DatabasePlugin — Database plugin interface"
+  ]
+}
